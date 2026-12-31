@@ -142,9 +142,9 @@ func _ready() -> void:
 	_apply_mode_effects()
 	_select_mode_control()
 	_refresh_row_selection()
-	if actor.body != null and not actor.body.equipment_changed.is_connected(_on_body_equipment_changed):
+	if actor.body != null:
 		actor.body.equipment_changed.connect(_on_body_equipment_changed)
-	if cosmetic != null and not cosmetic.equipment_changed.is_connected(_on_body_equipment_changed):
+	if cosmetic != null:
 		cosmetic.equipment_changed.connect(_on_body_equipment_changed)
 	call_deferred("_on_body_equipment_changed")
 	if restored:
@@ -417,7 +417,7 @@ func _select_mode_control() -> void:
 # Apply the chosen workshop layer:
 #  * REAL -> write actor.body, no slot shield.
 #  * PURE -> write the display twin, and install the twin as the real body's
-#    slot-level shield (body_parts._appearance_blocked). The old global
+#    slot-level shield (body_parts.appearance_blocked). The old global
 #    block_new_bindings switch is forced off: interception is per target slot now.
 func _apply_mode_effects() -> void:
 	if actor == null or actor.body == null:
@@ -433,7 +433,7 @@ func _apply_mode_effects() -> void:
 
 func _sync_real_block() -> void:
 	# Name kept for internal callers from the previous console; semantics are now
-	# slot-level and are entirely handled by body_parts._appearance_blocked.
+	# slot-level and are entirely handled by body_parts.appearance_blocked.
 	_apply_mode_effects()
 
 # 禁止覆盖模式：返回非空字符串表示该操作会替换或遮住已有拘束，应当拒绝。
@@ -450,7 +450,7 @@ func _conflict_reason(spec: Dictionary, option: Dictionary) -> String:
 		var sleeved: bool = sleeve != null
 		if sleeved:
 			var sleeve_kind := int(sleeve.kind)
-			if sleeve_kind in [int(Binding.Kind.JACKET), int(Binding.Kind.PRAYER_ARMBINDER)]:
+			if sleeve.trait_of("jacket") or sleeve_kind == Binding.Kind.PRAYER_ARMBINDER:
 				return "拘束衣/背祷式单手套在身时不能加上身绳缚"
 			if back != Binding.sleeve_back(sleeve_kind):
 				return "背祷拘束袋需用后手观音缚，其他单手套需用直臂缚"
@@ -478,7 +478,7 @@ func _conflict_reason(spec: Dictionary, option: Dictionary) -> String:
 		if cosmetic.is_worn(&"toes") or cosmetic.is_worn(&"sole"): return "高跟鞋会覆盖脚趾/脚掌上的拘束"
 		if cosmetic.is_worn(&"footwear"): return "已有鞋履"
 		return ""
-	if kind in Binding.SLEEVES or kind == int(Binding.Kind.JACKET):
+	if Binding.Traits.of(kind, "sleeve") or kind == int(Binding.Kind.JACKET):
 		if cosmetic.is_worn(Binding.SUIT_FRONT): return "全身衣会与单手套/拘束衣互相覆盖"
 		if cosmetic.is_worn(&"armbinder"): return "已有单手套"
 		if cosmetic.upper_rope != null: return "上身绳缚会与单手套互相覆盖"
@@ -486,11 +486,11 @@ func _conflict_reason(spec: Dictionary, option: Dictionary) -> String:
 		for slot in arm_slots:
 			if cosmetic.binding_at(slot) != null: return "会覆盖手臂/手部已有的拘束"
 		return ""
-	if kind in Binding.RINGS:
+	if Binding.Traits.of(kind, "nipple_ring"):
 		var ring = cosmetic.binding_at(&"nipples")
-		if ring != null and ring.kind in Binding.RINGS: return "乳头位已有乳环"
+		if ring != null and ring.trait_of("nipple_ring"): return "乳头位已有乳环"
 		return ""
-	if kind in Binding.CROTCH_KINDS:
+	if Binding.Traits.of(kind, "crotch"):
 		if cosmetic.is_worn(&"vagina_outer") or cosmetic.is_worn(&"anus"): return "股间已有拘束"
 		return ""
 	if special == "pull":
@@ -520,7 +520,7 @@ func _conflict_reason(spec: Dictionary, option: Dictionary) -> String:
 		if not cosmetic.has_harness_gag(): return "口套需先穿马具口球（等级相同）"
 		return ""
 	var slot: StringName = spec.get("slot", &"")
-	if slot in Binding.CHEST_SLOTS and kind in [int(Binding.Kind.BELT), int(Binding.Kind.ROPE)]:
+	if slot in Binding.CHEST_SLOTS and Binding.Traits.of(kind, "plain_tie") == 2:
 		if cosmetic.binding_at(cosmetic.chest_belt_slot()) != null: return "胸部已有胸带/胸绳"
 		return ""
 	if cosmetic.binding_at(slot) != null: return "该部位已有拘束"
@@ -1293,6 +1293,7 @@ func _on_search_changed(_text: String) -> void:
 	_apply_filter()
 
 func _apply_filter() -> void:
+	_sync_neck_options()
 	if _search_edit == null or not is_instance_valid(_search_edit) or _search_label == null:
 		return
 	var q := _search_edit.text.strip_edges().to_lower()
@@ -1339,16 +1340,85 @@ func _std(key: String, label: String, slot: StringName, options: Array, special 
 func _opts_grade(kinds: Array) -> Array:
 	var list: Array = []
 	for kind in kinds:
-		list.append({"name": String(Binding.TYPES[kind]["name"]), "kind": kind})
+		list.append({"name": String(Binding.Traits.row(kind)["name"]), "kind": kind})
 		list.append({"name": Binding.belt_name(kind, true), "kind": kind, "advanced": true})
 		list.append({"name": Binding.belt_name(kind, false, true), "kind": kind, "navy": true})
 	return list
 
+func _ties(slot: StringName) -> Array:
+	var kinds := [Binding.kind_for(slot)]
+	kinds.append(Binding.kind_for(slot, Binding.Family.ROPE))
+	return _opts_grade(kinds)
+
 func _opts_base() -> Array:
-	return _opts_grade([Binding.Kind.BELT, Binding.Kind.ROPE])
+	return _ties(&"wrist")
 
 func _opts_fine() -> Array:
-	return _opts_grade([Binding.Kind.FINE_BELT, Binding.Kind.FINE_ROPE])
+	return _ties(&"fingers")
+
+func _named(kinds: Array) -> Array:
+	var choices := []
+	for kind in kinds:
+		var data := Binding.Traits.row(kind)
+		choices.append({"name": data.name, "kind": kind})
+		if data.has("dildo_name"):
+			choices.append({"name": data.dildo_name, "kind": kind, "dildo": true})
+	return choices
+
+# Keep the old preset indices stable. Newly registered mouth pieces follow them.
+func _mouth_options() -> Array:
+	var kinds := Binding.CHOICES_BY_SLOT[&"mouth"].duplicate()
+	var opener := kinds.find(Binding.Kind.OPENER)
+	kinds.remove_at(opener)
+	kinds.insert(kinds.find(Binding.Kind.X_GAG) + 1, Binding.Kind.OPENER)
+	var wad := kinds.find(Binding.Kind.CLOTH_WAD)
+	kinds.remove_at(wad)
+	kinds.insert(kinds.find(Binding.Kind.OPENER) + 1, Binding.Kind.CLOTH_WAD)
+	var plug := kinds.find(Binding.Kind.MOUTH_PLUG)
+	kinds.remove_at(plug)
+	kinds.insert(kinds.find(Binding.Kind.CLOTH_WAD) + 1, Binding.Kind.MOUTH_PLUG)
+	return _named(kinds)
+
+func _neck_options() -> Array:
+	var kinds := []
+	for kind in Binding.Kind.values():
+		if Binding.Traits.row(kind).family != Binding.Family.COLLAR: continue
+		if kind == Binding.Kind.SHOCK_COLLAR and not Options.shock_collar_enabled: continue
+		kinds.append(kind)
+	return _opts_grade(kinds)
+
+func _sync_neck_options() -> void:
+	if not rows.has("neck"): return
+	var row: Dictionary = rows.neck
+	var options: Array = row.spec.options
+	if (options.back().kind == Binding.Kind.SHOCK_COLLAR) == Options.shock_collar_enabled: return
+	var picker: OptionButton = row.picker
+	var selected := picker.selected
+	row.spec.options = _neck_options()
+	picker.clear()
+	for option in row.spec.options: picker.add_item(option.name)
+	picker.select(selected if selected < picker.item_count else 0)
+	_sync_card("neck")
+
+func _arm_options() -> Array:
+	var kinds := [Binding.kind_for(&"armbinder")]
+	kinds.append_array(Binding.CHOICES_BY_SLOT[&"armbinder"])
+	for kind in Binding.Kind.values():
+		if Binding.Traits.of(kind, "prayer_sleeve"): kinds.append(kind)
+	return _named(kinds)
+
+func _suits() -> Array:
+	return _named(Binding.Kind.values().filter(func(kind): return Binding.Traits.of(kind, "full_suit") > 0))
+
+func _inserts() -> Array:
+	return _named(Binding.Kind.values().filter(func(kind): return Binding.Traits.of(kind, "insert_pulse") > 0))
+
+func _pull_options() -> Array:
+	var choices := []
+	for level in Binding.BEAD_SIZES:
+		choices.append({"name": "拉珠·" + Binding.BEAD_SIZES[level].label, "kind": Binding.Kind.BEADS, "level": level})
+	choices.append({"name": "肛钩（需项圈/腕绳）", "kind": Binding.Kind.ANAL_HOOK, "level": 3})
+	return choices
 
 func _k9_paw_options(kind: int) -> Array:
 	var list: Array = []
@@ -1361,32 +1431,15 @@ func _k9_paw_options(kind: int) -> Array:
 func _left_catalog() -> Array:
 	var rows: Array = []
 	rows.append({"header": "头颈"})
-	var mouth_options: Array = [
-		{"name": "普通口球", "kind": Binding.Kind.BALL_GAG},
-		{"name": "假阳具口球", "kind": Binding.Kind.BALL_GAG, "dildo": true},
-		{"name": "马具口球", "kind": Binding.Kind.HARNESS_GAG},
-		{"name": "马具假阳具口球", "kind": Binding.Kind.HARNESS_GAG, "dildo": true},
-		{"name": "口衔", "kind": Binding.Kind.BIT_GAG},
-		{"name": "白布口塞", "kind": Binding.Kind.CLOTH_GAG},
-		{"name": "X形胶带堵嘴", "kind": Binding.Kind.X_GAG},
-		{"name": "开口器", "kind": Binding.Kind.OPENER},
-		{"name": "布团", "kind": Binding.Kind.CLOTH_WAD},
-		{"name": "口栓", "kind": Binding.Kind.MOUTH_PLUG},
-	]
+	var mouth_options := _mouth_options()
 	rows.append(_std("mouth", "口部", &"mouth", mouth_options))
 	rows.append(_std("muzzle", "口套", Binding.MUZZLE, [
 		{"name": "口套（需马具口球）", "kind": Binding.Kind.MUZZLE},
 	], "muzzle"))
 	rows.append(_std("eyes", "眼部", &"eyes", [{"name": "皮革眼罩", "kind": Binding.Kind.BLINDFOLD}]))
-	rows.append(_std("neck", "颈部", &"neck", _opts_grade([Binding.Kind.COLLAR, Binding.Kind.BELL_COLLAR])))
+	rows.append(_std("neck", "颈部", &"neck", _neck_options()))
 	rows.append({"header": "手臂"})
-	rows.append(_std("armbinder", "单手套/拘束衣", &"armbinder", [
-		{"name": "单手套", "kind": Binding.Kind.ARMBINDER},
-		{"name": "加固单手套", "kind": Binding.Kind.REINFORCED_ARMBINDER},
-		{"name": "拘束衣", "kind": Binding.Kind.JACKET},
-		{"name": "背祷式单手套", "kind": Binding.Kind.PRAYER_ARMBINDER},
-		{"name": "背祷拘束袋", "kind": Binding.Kind.PRAYER_BAG},
-	], "armbinder"))
+	rows.append(_std("armbinder", "单手套/拘束衣", &"armbinder", _arm_options(), "armbinder"))
 	rows.append(_std("mid_upper_arm", "大臂上侧", &"mid_upper_arm", _opts_base()))
 	rows.append(_std("above_elbow", "手肘上方", &"above_elbow", _opts_base()))
 	rows.append(_std("below_elbow", "手肘下方", &"below_elbow", _opts_base()))
@@ -1398,19 +1451,13 @@ func _left_catalog() -> Array:
 	var fingers := _opts_fine()
 	fingers.append({"name": "手指铐", "kind": Binding.Kind.FINGER_CUFFS})
 	rows.append(_std("fingers", "手指", &"fingers", fingers))
-	rows.append(_std("tape", "双手胶带", &"tape_left", [
-		{"name": "胶带·分别包裹", "kind": Binding.Kind.TAPE_SEPARATE},
-		{"name": "胶带·全部包裹", "kind": Binding.Kind.TAPE_TOGETHER},
-	], "tape"))
+	rows.append(_std("tape", "双手胶带", &"tape_left", _named([Binding.kind_for(Binding.TAPE_HANDS[0]), Binding.kind_for(Binding.TAPE_OUTER)]), "tape"))
 	return rows
 
 func _right_catalog() -> Array:
 	var rows: Array = []
 	rows.append({"header": "躯干"})
-	rows.append(_std("suit", "全身", &"suit", [
-		{"name": "乳胶全身拘束衣", "kind": Binding.Kind.LATEX_SUIT},
-		{"name": "乳胶全身拘束衣Ⅱ型（密封）", "kind": Binding.Kind.LATEX_SUIT_II},
-	]))
+	rows.append(_std("suit", "全身", &"suit", _suits()))
 	# The chest row is the one place where leather and rope share a slot, so spell
 	# out both material and colour instead of the generic belt/rope names.
 	var chest_options := _opts_base()
@@ -1421,11 +1468,7 @@ func _right_catalog() -> Array:
 	chest_options[4]["name"] = "高级胸绳（红色）"
 	chest_options[5]["name"] = "强化胸绳（蓝色）"
 	rows.append(_std("chest", "胸部胸带/胸绳", &"nipples", chest_options, "chest"))
-	rows.append(_std("ring", "乳环", &"nipples", [
-		{"name": "乳环", "kind": Binding.Kind.TENSION_RING},
-		{"name": "震动乳环", "kind": Binding.Kind.VIBRATION_RING},
-		{"name": "铃铛乳环", "kind": Binding.Kind.BELL_RING},
-	], "ring"))
+	rows.append(_std("ring", "乳环", &"nipples", _named(Binding.CHOICES_BY_SLOT[&"nipples"]), "ring"))
 	var upper_combos: Array = [
 		{"name": "箱式＋日式后缚", "front": Upper.Front.BOX, "back": Upper.Back.JAPANESE},
 		{"name": "箱式＋直臂缚", "front": Upper.Front.BOX, "back": Upper.Back.STRAIGHT},
@@ -1453,12 +1496,11 @@ func _right_catalog() -> Array:
 	rows.append(_std("below_knee", "膝盖下方", &"below_knee", _opts_base()))
 	rows.append(_std("mid_calf", "小腿中间", &"mid_calf", _opts_base()))
 	var ankle := _opts_base()
-	for kind in [Binding.Kind.LEATHER_ANKLE_CUFFS, Binding.Kind.SHORT_ANKLE_SHACKLES, Binding.Kind.ANKLE_SHACKLES]:
-		ankle.append({"name": String(Binding.TYPES[kind]["name"]), "kind": kind})
-		if Binding.supports_advanced_belt(kind):
+	for kind in Binding.CUFFS_BY_SLOT[&"ankle"]:
+		ankle.append({"name": String(Binding.Traits.row(kind)["name"]), "kind": kind})
+		if Binding.Traits.of(kind, "upgradable"):
 			ankle.append({"name": Binding.belt_name(kind, true), "kind": kind, "advanced": true})
 			ankle.append({"name": Binding.belt_name(kind, false, true), "kind": kind, "navy": true})
-	ankle.append({"name": "木枷", "kind": Binding.Kind.ANKLE_STOCKS})
 	rows.append(_std("ankle", "脚踝", &"ankle", ankle))
 	rows.append(_std("sole", "脚掌", &"sole", _opts_fine()))
 	var toes := _opts_fine()
@@ -1466,7 +1508,7 @@ func _right_catalog() -> Array:
 	rows.append(_std("toes", "脚趾", &"toes", toes))
 	rows.append(_std("footwear", "鞋履", &"footwear", [{"name": "高跟鞋", "kind": Binding.Kind.HIGH_HEELS}]))
 	rows.append(_std("crotch", "股间", &"vagina_outer",
-		_opts_grade([Binding.Kind.CROTCH_BELT, Binding.Kind.CROTCH_ROPE]), "crotch"))
+		_ties(&"vagina_outer"), "crotch"))
 	rows.append(_std("chastity", "贞操带", Binding.CHASTITY, [
 		{"name": "贞操带（普通）", "kind": Binding.Kind.CHASTITY_BELT},
 		{"name": "贞操带（高级）", "kind": Binding.Kind.CHASTITY_BELT, "advanced": true},
@@ -1476,19 +1518,12 @@ func _right_catalog() -> Array:
 		{"name": "后庭内", "site": &"anus_inner"},
 		{"name": "小穴内", "site": &"vagina_inner"},
 	]})
-	rows.append({"key": "beads", "label": "后庭内（拉珠/肛钩）", "slot": Binding.BEADS, "special": "pull", "options": [
-		{"name": "拉珠·小型", "kind": Binding.Kind.BEADS, "level": 2},
-		{"name": "拉珠·中型", "kind": Binding.Kind.BEADS, "level": 3},
-		{"name": "拉珠·大型", "kind": Binding.Kind.BEADS, "level": 4},
-		{"name": "肛钩（需项圈/腕绳）", "kind": Binding.Kind.ANAL_HOOK, "level": 3},
-	]})
+	rows.append(_std("beads", "后庭内（拉珠/肛钩）", Binding.BEADS, _pull_options(), "pull"))
 	rows.append(_std("wand", "震动棒（大腿根）", Binding.WAND, [
 		{"name": "震动棒（3级）", "kind": Binding.Kind.WAND, "level": 3},
 		{"name": "震动棒（4级）", "kind": Binding.Kind.WAND, "level": 4},
 	], "wand"))
-	rows.append(_std("insert", "插入式震动棒", Binding.INSERT, [
-		{"name": "插入式震动棒", "kind": Binding.Kind.INSERT_WAND},
-	], "insert"))
+	rows.append(_std("insert", "插入式震动棒", Binding.INSERT, _inserts(), "insert"))
 	# K9 收押 (community mod). The rows are always built so the gate can be
 	# re-evaluated on refresh, but they are only shown while Options.k9_enabled
 	# is true; see _apply_filter(), _snapshot_state() and _restore_snapshot().
@@ -1578,7 +1613,7 @@ func _ensure_k9_portrait(host) -> void:
 	var card = preload("res://mods/k9/portrait.gd").new()
 	# Only used for ending.matches(); without the K9 term it is always false.
 	var stand_in = preload("res://mods/k9/ending.gd").new()
-	card.panel = panel
+	card.panel = actor.get_parent().get_node("Overlay/Location/CommandPanel")
 	card.actor = actor
 	card.ending = stand_in
 	card.tree_exited.connect(func():
@@ -1606,19 +1641,19 @@ func _erase_k9_set(target) -> bool:
 	var removed := false
 	var front = target.binding_at(&"armbinder")
 	if front != null and int(front.kind) == int(Binding.Kind.K9_FRONT):
-		target._erase_equipment(&"armbinder", &"")
+		target.erase_equipment(&"armbinder", &"")
 		removed = true
 	var hind = target.binding_at(&"thigh_root")
 	if hind != null and int(hind.kind) == int(Binding.Kind.K9_HIND):
-		target._erase_equipment(&"thigh_root", &"")
+		target.erase_equipment(&"thigh_root", &"")
 		removed = true
 	for slot in Binding.EGG_SLOTS:
 		var tail = target.binding_at(slot)
 		if tail != null and int(tail.kind) == int(Binding.Kind.K9_TAIL):
-			target._erase_equipment(slot, &"")
+			target.erase_equipment(slot, &"")
 			removed = true
 	if removed:
-		target._refresh_equipment()
+		target.settle_equipment()
 	return removed
 
 # First K9 wear installs the whole trio (front, hind, tail) from the three row
@@ -1713,47 +1748,47 @@ func _erase_row(spec: Dictionary, target = null) -> void:
 	match special:
 		"tape":
 			for slot in [Binding.TAPE_HANDS[0], Binding.TAPE_HANDS[1], Binding.TAPE_OUTER]:
-				target._erase_equipment(slot, &"")
+				target.erase_equipment(slot, &"")
 		"chest":
-			target._erase_equipment(target.chest_belt_slot(), &"")
+			target.erase_equipment(target.chest_belt_slot(), &"")
 		"ring":
 			var ring = target.binding_at(&"nipples")
-			if ring != null and ring.kind in Binding.RINGS:
-				target._erase_equipment(&"nipples", &"")
+			if ring != null and ring.trait_of("nipple_ring"):
+				target.erase_equipment(&"nipples", &"")
 		"upper":
 			if target.upper_rope:
-				target._erase_upper_rope(true)
+				target.erase_upper_rope(true)
 		"crotch":
-			target._erase_equipment(&"vagina_outer", &"")
+			target.erase_equipment(&"vagina_outer", &"")
 		"eggs":
 			for slot in Binding.EGG_SLOTS:
 				var egg = target.binding_at(slot)
 				if egg != null and egg.kind == Binding.Kind.VIBRATION_EGG:
-					target._erase_equipment(slot, &"")
+					target.erase_equipment(slot, &"")
 		"armbinder", "k9_front":
 			var sleeve = target.binding_at(&"armbinder")
 			if sleeve != null and int(sleeve.kind) == int(Binding.Kind.JACKET):
-				target._erase_equipment(Binding.JACKET_UPPER, &"")
-				target._erase_equipment(Binding.JACKET_WRIST, &"")
-			target._erase_equipment(&"armbinder", &"")
+				target.erase_equipment(Binding.JACKET_UPPER, &"")
+				target.erase_equipment(Binding.JACKET_WRIST, &"")
+			target.erase_equipment(&"armbinder", &"")
 		"k9_tail":
 			for slot in Binding.EGG_SLOTS:
 				var k9_tail = target.binding_at(slot)
 				if k9_tail != null and int(k9_tail.kind) == int(Binding.Kind.K9_TAIL):
-					target._erase_equipment(slot, &"")
+					target.erase_equipment(slot, &"")
 		"chastity":
-			target._erase_equipment(Binding.CHASTITY, &"")
+			target.erase_equipment(Binding.CHASTITY, &"")
 		"pull":
-			target._erase_equipment(Binding.BEADS, &"")
+			target.erase_equipment(Binding.BEADS, &"")
 		"wand":
-			target._erase_equipment(Binding.WAND, &"")
+			target.erase_equipment(Binding.WAND, &"")
 		"insert":
-			target._erase_equipment(Binding.INSERT, &"")
+			target.erase_equipment(Binding.INSERT, &"")
 		"muzzle":
-			target._erase_equipment(Binding.MUZZLE, &"")
+			target.erase_equipment(Binding.MUZZLE, &"")
 		_:
-			target._erase_equipment(spec.get("slot", &""), &"")
-	target._refresh_equipment()
+			target.erase_equipment(spec.get("slot", &""), &"")
+	target.settle_equipment()
 
 func _on_wear(key: String) -> void:
 	if not rows.has(key): return
@@ -1813,6 +1848,7 @@ func _wear_failure_reason(spec: Dictionary, option: Dictionary, target) -> Strin
 	return "与已有拘束冲突或需要前置条件（口套→先穿马具口球；胸绳→先有上身绳缚；肛钩→项圈或腕绳；震动棒→大腿根可戴腿环）；先脱下冲突件再试"
 
 func _wear_option(spec: Dictionary, option: Dictionary, target = null) -> bool:
+	if option.get("kind") == Binding.Kind.SHOCK_COLLAR and not Options.shock_collar_enabled: return false
 	if target == null:
 		target = _target_body()
 	if target == null:
@@ -1846,7 +1882,7 @@ func _wear_option(spec: Dictionary, option: Dictionary, target = null) -> bool:
 				# Drop the old set without a generic refresh in between: mid-swap the
 				# arm anchors are gone, so refresh would detach an independent chest
 				# rope before the replacement set can hold it again.
-				target._erase_upper_rope(true)
+				target.erase_upper_rope(true)
 				target.upper_rope = null
 				target.upper_back_method = -1
 			var grade := int(option.get("grade", 2))
@@ -1873,9 +1909,9 @@ func _wear_option(spec: Dictionary, option: Dictionary, target = null) -> bool:
 			ok = wand_item != null and int(wand_item.kind) == int(Binding.Kind.WAND) and int(wand_item.level) == wand_level
 		"insert":
 			_erase_row(spec, target)
-			target.equip_insert(-1, false)
+			target.equip_insert(-1, false, option.kind)
 			var insert_item = target.binding_at(Binding.INSERT)
-			ok = insert_item != null and int(insert_item.kind) == int(Binding.Kind.INSERT_WAND)
+			ok = insert_item != null and insert_item.kind == option.kind
 		"k9_front", "k9_hind":
 			# Only reachable while the K9 community mod is on; the row is hidden
 			# otherwise. Precheck first so a refused swap never strips old gear.
@@ -1885,7 +1921,7 @@ func _wear_option(spec: Dictionary, option: Dictionary, target = null) -> bool:
 				var paw_spec := String(option.get("k9_spec", ""))
 				var paw := Binding.new(paw_kind, 0, false, paw_spec)
 				var paw_slot := StringName(spec.get("slot", &""))
-				if target._commit_binding(paw_slot, paw):
+				if target.commit_binding(paw_slot, paw):
 					var paw_item = target.binding_at(paw_slot)
 					ok = paw_item != null and int(paw_item.kind) == paw_kind and String(paw_item.k9_spec) == paw_spec
 		"k9_tail":
@@ -1894,11 +1930,11 @@ func _wear_option(spec: Dictionary, option: Dictionary, target = null) -> bool:
 				var tail_level := int(option.get("level", 2))
 				var tail := Binding.new(Binding.Kind.K9_TAIL, tail_level)
 				tail.egg_site = &"anus_inner"
-				tail.motor.configure(target._motor_tier(tail_level - 1))
+				tail.motor.configure(target.motor_tier(tail_level - 1))
 				for cand in Binding.EGG_SLOTS:
 					if target.is_worn(cand):
 						continue
-					if target._commit_binding(cand, tail):
+					if target.commit_binding(cand, tail):
 						var tail_item = target.binding_at(cand)
 						ok = tail_item != null and int(tail_item.kind) == int(Binding.Kind.K9_TAIL) and int(tail_item.level) == tail_level
 						break
@@ -1912,7 +1948,7 @@ func _wear_option(spec: Dictionary, option: Dictionary, target = null) -> bool:
 			ok = item != null and int(item.kind) == kind and (not bool(option.get("dildo", false)) or item.dildo_gag) and (not bool(option.get("advanced", false)) or item.advanced) and (not bool(option.get("navy", false)) or item.navy)
 	if real:
 		target.free_kinds = previous_free_kinds
-	target._refresh_equipment()
+	target.settle_equipment()
 	return ok
 
 # ---------------------------------------------------------------- persistence
@@ -1966,7 +2002,8 @@ func _worn_option_index(key: String, spec: Dictionary, target = null) -> int:
 		return -1
 	if special == "insert":
 		var insert_item = target.binding_at(Binding.INSERT)
-		if insert_item != null and int(insert_item.kind) == int(Binding.Kind.INSERT_WAND): return 0
+		for i in options.size():
+			if insert_item != null and insert_item.kind == options[i].kind: return i
 		return -1
 	if special == "k9_tail":
 		for slot in Binding.EGG_SLOTS:
@@ -1990,7 +2027,7 @@ func _worn_option_index(key: String, spec: Dictionary, target = null) -> int:
 		item = target.binding_at(target.chest_belt_slot())
 	elif special == "ring":
 		item = target.binding_at(&"nipples")
-		if item == null or int(item.kind) not in Binding.RINGS: return -1
+		if item == null or not item.trait_of("nipple_ring"): return -1
 	else:
 		item = target.binding_at(StringName(spec.get("slot", &"")))
 	if item == null: return -1
@@ -2079,7 +2116,7 @@ func _restore_snapshot(target, state: Dictionary, select_picks := true) -> bool:
 			if target.egg_slots(&"").size() >= 3: break
 			if StringName(target.equip_egg(egg_site)) != &"":
 				restored_any = true
-	target._refresh_equipment()
+	target.settle_equipment()
 	return restored_any
 
 func _load_state() -> bool:
@@ -2149,7 +2186,7 @@ func _notify_view_changed() -> void:
 	if actor == null: return
 	var view = actor.view_body()
 	if view:
-		view.equipment_changed.emit()
+		view.settle_equipment()
 
 func _on_remove(key: String) -> void:
 	if not rows.has(key): return
@@ -2187,7 +2224,7 @@ func _refresh_row_selection() -> void:
 func _clear_body(target, preserve: Array = []) -> void:
 	if target == null: return
 	if target.upper_rope:
-		target._erase_upper_rope(true)
+		target.erase_upper_rope(true)
 	# Always remove the first non-preserved slot again: erasing a ring can promote
 	# the outer layer into the same slot, so a one-pass key snapshot would leave
 	# that promoted piece behind. The whitelisted thigh garter is simply skipped.
@@ -2202,9 +2239,9 @@ func _clear_body(target, preserve: Array = []) -> void:
 				break
 		if slot == &"":
 			break
-		if not target._erase_equipment(slot, &""):
+		if not target.erase_equipment(slot, &""):
 			target._worn.erase(slot)
-	target._refresh_equipment()
+	target.settle_equipment()
 
 func _clear_all() -> void:
 	# Internal helper for the appearance-only set builder.
@@ -2247,7 +2284,7 @@ func _apply_all() -> void:
 	target.equip_binding(&"vagina_outer", Binding.Kind.CROTCH_BELT, false, false, true)
 	target.equip_egg(&"vagina_inner")
 	target.equip_egg(&"anus_inner")
-	target._refresh_equipment()
+	target.settle_equipment()
 	if real:
 		target.free_kinds = previous_free_kinds
 	_after_change("已穿上全套真实拘束（直接生效）" if real else "已穿上全套外观拘束（纯外观）")
@@ -2270,7 +2307,7 @@ func _refresh_workshop_summary() -> void:
 func _after_change(message: String) -> void:
 	var target = _target_body()
 	if target != null:
-		target._refresh_equipment()
+		target.settle_equipment()
 	_apply_mode_effects()
 	_save_state()
 	_notify_view_changed()

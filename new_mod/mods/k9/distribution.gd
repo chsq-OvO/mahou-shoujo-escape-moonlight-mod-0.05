@@ -11,6 +11,8 @@ const FRONT := &"armbinder"
 const HIND := &"thigh_root"
 const ENTRY := &"k9.set"
 
+# The title preview passes the draft, before RunState installs it. Scope the
+# draft modifiers to this synchronous call and keep the live counters intact.
 # Plan both accessories in order. An existing tail does not consume another
 # slot, and an occupied egg slot must never be confused with the next free one.
 static func _accessory_slots(body, slots: Array) -> void:
@@ -40,7 +42,7 @@ static func _opening_blocked(rules, body, rng: RandomNumberGenerator) -> bool:
 	_gag_slots(body, slots)
 	_accessory_slots(body, slots)
 	if rules.order.has("heels"): slots.append_array([&"footwear", &"sole", &"toes"])
-	if body._appearance_blocked(slots): return true
+	if body.appearance_blocked(slots): return true
 	# Extra starting pieces are random. Use the same clean model as the title
 	# preview and a private RNG so a refusal never advances the live stream.
 	if rules.order.get("extra", 0) > 0:
@@ -50,7 +52,7 @@ static func _opening_blocked(rules, body, rng: RandomNumberGenerator) -> bool:
 		roll.seed = rng.seed
 		roll.state = rng.state
 		_issue_opening(rules, model, roll)
-		var blocked: bool = body._appearance_blocked(model._worn.keys())
+		var blocked: bool = body.appearance_blocked(model._worn.keys())
 		model.free()
 		return blocked
 	return false
@@ -59,23 +61,20 @@ static func opening(rules, body, rng: RandomNumberGenerator) -> void:
 	if not _opening_blocked(rules, body, rng):
 		_issue_opening(rules, body, rng)
 
-# The title preview passes the draft, before RunState installs it. Scope the
-# draft modifiers to this synchronous call and keep the live counters intact.
 static func _issue_opening(rules, body, rng: RandomNumberGenerator) -> void:
 	var selection: Dictionary = rules.order
 	var mode: int = selection[K.KEY]
 	var previous := Terms.active
 	var counters := Terms.counters
-	var modifiers := Terms.modifiers
+	var former := Terms.old_run()
 	var danger := Terms.danger
 	if selection != previous:
-		Terms.modifiers = {}
 		Terms.install(selection)
 	Gear.add_paw(body,C.FRONT,rules.value)
 	Gear.add_paw(body,C.HIND,rules.value)
 	var gag := B.new(B.Kind.HARNESS_GAG)
 	gag.dildo_gag = mode == 3 and rng.randi_range(0,1) == 1
-	body._commit_binding(&"mouth",gag)
+	body.commit_binding(&"mouth",gag)
 	_accessories(body,rules.tier,rng,true)
 	rules.finish_order(body,rng,false,true)
 	# The base game gives each device its own random stream. Seed those too,
@@ -85,16 +84,14 @@ static func _issue_opening(rules, body, rng: RandomNumberGenerator) -> void:
 		motor.rng.seed = rng.randi()
 		motor.configure(rules.tier)
 	if selection != previous:
-		Terms.active = previous
-		Terms.counters = counters
-		Terms.modifiers = modifiers
+		Terms.install(previous,counters,former)
 		Terms.danger = danger
 
 static func _accessories(body, tier: int, rng: RandomNumberGenerator, start: bool) -> void:
 	if not body.is_worn(&"eyes"):
 		var mask := B.new(B.Kind.BLINDFOLD)
 		mask.has_lock = rng.randi_range(0,1) == 1 if start else tier == 3
-		body._commit_binding(&"eyes",mask)
+		body.commit_binding(&"eyes",mask)
 	Gear.add_tail(body,tier)
 	if body.egg_slots(&"vagina_inner").is_empty() and not body.is_worn(&"vagina_inner"):
 		body.equip_egg(&"vagina_inner",tier)
@@ -115,9 +112,9 @@ static func _front_slots(full: bool) -> Array:
 
 static func _clear_front(body, full: bool) -> void:
 	# A prayer sleeve can carry a liner. Remove the whole conflicting stack.
-	body._erase_upper_rope(true)
+	body.erase_upper_rope(true)
 	for slot in _front_slots(full):
-		body._erase_equipment(slot)
+		body.erase_equipment(slot)
 
 static func _replace_paw(body, slot: StringName, plus: bool) -> bool:
 	var existing = body.binding_at(slot)
@@ -125,7 +122,7 @@ static func _replace_paw(body, slot: StringName, plus: bool) -> bool:
 
 static func _replace_gag(body) -> bool:
 	var current = body.binding_at(&"mouth")
-	return not (current and current.dildo_gag and current.kind in [B.Kind.BALL_GAG,B.Kind.HARNESS_GAG])
+	return not (current and current.dildo_gag and current.trait_of("ball"))
 
 # Check the entire batch before the first removal, signal, or random draw.
 # A custody upgrade may remove a suit before entering fit().
@@ -152,20 +149,20 @@ static func _fit_blocked(body, custody: bool, plus: bool) -> bool:
 		if body.is_worn(B.WAND): slots.append(B.WAND)
 	if first and _replace_gag(body): _gag_slots(body, slots)
 	_accessory_slots(body, slots)
-	return body._appearance_blocked(slots)
+	return body.appearance_blocked(slots)
 
 static func _fit_paw(body, front: bool, alert: int, full: bool, plus: bool) -> StringName:
 	var slot := FRONT if front else HIND
-	if not _replace_paw(body, slot, plus): return &""
 	var existing = body.binding_at(slot)
 	var locked := alert >= 70 and not plus
 	if existing and not existing.k9_spec.is_empty():
+		if not plus or existing.k9_spec == C.PLUS: return &""
 		locked = existing.has_lock
 	if front:
 		_clear_front(body,full)
 	else:
-		for point in A.LEGS: body._erase_equipment(point)
-	body._refresh_equipment()
+		for point in A.LEGS: body.erase_equipment(point)
+	body.settle_equipment()
 	return slot if Gear.add_paw(body,C.FRONT if front else C.HIND,alert,plus,locked) else &""
 
 # A single remaining paw keeps the set eligible for repair even below 50.
@@ -175,8 +172,8 @@ static func fit(body, rules, rng: RandomNumberGenerator, custody := false, plus 
 	if rules.value < 50 and not has_paw(body): return &""
 	if rules.value >= 100 and not (custody and plus and Terms.rank(K.KEY) == 3): return &""
 	if not custody and not has_paw(body) and not eligible(body,rules.value): return &""
-	if _fit_blocked(body, custody, plus): return &""
 	var first := not A.present(body)
+	if _fit_blocked(body, custody, plus): return &""
 	var full := first or custody
 	var front := not A.front(body)
 	var added := &""
@@ -184,19 +181,21 @@ static func fit(body, rules, rng: RandomNumberGenerator, custody := false, plus 
 	if full or not front:
 		var other := _fit_paw(body,false,rules.value,full,plus)
 		if added == &"": added = other
-	if first and _replace_gag(body):
-		body._erase_equipment(&"mouth")
-		var gag := B.new(B.Kind.BALL_GAG if rng.randi_range(0,1) == 0 else B.Kind.BIT_GAG)
-		gag.has_lock = rules.tier == 3
-		body._commit_binding(&"mouth",gag)
+	if first:
+		var current = body.binding_at(&"mouth")
+		if not (current and current.dildo_gag and current.trait_of("ball")):
+			body.erase_equipment(&"mouth")
+			var gag := B.new(B.Kind.BALL_GAG if rng.randi_range(0,1) == 0 else B.Kind.BIT_GAG)
+			gag.has_lock = rules.tier == 3
+			body.commit_binding(&"mouth",gag)
 	_accessories(body,rules.tier,rng,false)
 	return added
 
 static func _remove_k9(body) -> void:
 	for slot in [FRONT,HIND] + B.EGG_SLOTS:
 		var item = body.binding_at(slot)
-		if item and B.K9_IDS.has(item.kind): body._erase_equipment(slot)
-	body._refresh_equipment()
+		if item and item.trait_of("k9"): body.erase_equipment(slot)
+	body.settle_equipment()
 
 # Plan the suit transition before any paw, tail, ankle or suit is removed.
 static func _suit_blocked(body, iron: bool, retire: bool) -> bool:
@@ -204,7 +203,7 @@ static func _suit_blocked(body, iron: bool, retire: bool) -> bool:
 	if retire:
 		for point in [FRONT,HIND] + B.EGG_SLOTS:
 			var piece = body.binding_at(point)
-			if piece and B.K9_IDS.has(piece.kind): slots.append(point)
+			if piece and piece.trait_of("k9"): slots.append(point)
 		if body.is_worn(HIND) and HIND in slots and body.is_worn(B.WAND):
 			slots.append(B.WAND)
 	if not body.is_worn(B.SUIT_FRONT) or (iron and not body.sealed_suit):
@@ -213,7 +212,7 @@ static func _suit_blocked(body, iron: bool, retire: bool) -> bool:
 		if body.upper_rope and body.upper_back_method not in [-1, B.Upper.Back.STRAIGHT] and not body.wearing_prayer_bag():
 			for point in body._worn:
 				if body.binding_at(point).upper_rope: slots.append(point)
-	return body._appearance_blocked(slots)
+	return body.appearance_blocked(slots)
 
 # Called after the custody alert increase, before constructing the fitting queue.
 static func prepare_custody(body, rules, rng: RandomNumberGenerator, iron: bool) -> bool:
@@ -223,13 +222,12 @@ static func prepare_custody(body, rules, rng: RandomNumberGenerator, iron: bool)
 		if _suit_blocked(body, iron, true): return false
 		if A.present(body): _remove_k9(body)
 		if not iron and not body.is_worn(B.SUIT_FRONT):
-			if body.wearing_stocks: body._remove_binding(&"ankle")
+			if body.wearing_stocks: body.remove_binding(&"ankle")
 			if not body.can_wear_suit() and body.upper_rope:
-				body.upper_rope.back = B.Upper.Back.STRAIGHT
-				body._refresh_equipment()
+				body.straighten_upper_rope()
 	elif mode == 3 and rules.value >= 50:
 		if _fit_blocked(body, true, iron): return false
-		if body.is_worn(B.SUIT_FRONT): body._remove_binding(B.SUIT_FRONT)
+		if body.is_worn(B.SUIT_FRONT): body.remove_binding(B.SUIT_FRONT)
 		fit(body,rules,rng,true,iron)
 		return true
 	elif mode and A.front(body) != A.hind(body):

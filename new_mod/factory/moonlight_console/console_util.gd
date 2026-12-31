@@ -106,10 +106,10 @@ func all_off_real() -> int:
 			var item = b.binding_at(slot)
 			if item == null or item.kind == Binding.Kind.GARTER:
 				continue
-			if b._erase_equipment(slot, &"removed"):
+			if b.erase_equipment(slot, &"removed"):
 				removed = true
 		if not removed:
 			break
 	if real_worn_count() != before:
-		b._refresh_equipment()
+		b.settle_equipment()
 	return maxi(0, before - real_worn_count())

@@ -48,6 +48,16 @@ func roll(seed_value: int) -> void:
 		for rule in previous: pool.erase(rule)
 		conditions.append(pool[rng.randi_range(0,pool.size()-1)])
 
+func exit_rule() -> int:
+	# Replace one active condition without introducing a conflicting group.
+	var original := conditions[0]
+	for group in GROUPS:
+		if original in group:
+			var choices: Array = group.duplicate()
+			choices.erase(original)
+			return choices[posmod(hash(conditions), choices.size())]
+	return original
+
 func reset_zone() -> void:
 	elapsed = 0.0
 	still = 0.0
@@ -62,7 +72,8 @@ func sample(delta: float, moving: bool) -> void:
 	if still >= 2.0: waited = true
 
 func label(rule: int, baseline: int) -> String:
-	return LABELS[rule] % maxi(1,baseline) if rule == Rule.CUSTODY else LABELS[rule]
+	var text := tr(LABELS[rule])
+	return text % maxi(1,baseline) if rule == Rule.CUSTODY else text
 
 func _legs(body: Actor.Body) -> bool:
 	for point in [&"thigh_root",&"mid_thigh",&"above_knee",&"below_knee",&"mid_calf"]:
@@ -74,7 +85,7 @@ func _legs(body: Actor.Body) -> bool:
 func _metal_cuffs(body: Actor.Body) -> bool:
 	for point in Binding.CUFFS_BY_SLOT:
 		var piece := body.binding_at(point)
-		if piece and piece.kind in Binding.METAL_CUFFS: return true
+		if piece and piece.trait_of("metal"): return true
 	return false
 
 func _cargo(rule: int, bag: Inventory, code: StringName) -> bool:
@@ -92,6 +103,7 @@ func _cargo(rule: int, bag: Inventory, code: StringName) -> bool:
 			Rule.NO_KEY:
 				if item.category() == Item.Category.KEY: return false
 			Rule.NO_METAL:
+				if item.supply_id in [&"screwdriver", &"magnet_hook"]: return false
 				if item.is_needle or item.exposed_blade_length > 0 or item.use_method == Binding.Method.PICK: return false
 				if item.category() == Item.Category.KEY and item.key_group() != &"card": return false
 			Rule.NO_TAPE:
@@ -104,6 +116,9 @@ func _cargo(rule: int, bag: Inventory, code: StringName) -> bool:
 
 func status(rule: int, p: Actor, encounter, code: StringName, crossing := false, backwards := false) -> Status:
 	var body := p.body
+	# The garter carries items, but cannot satisfy a restraint requirement.
+	if body.miracle_rank and rule in GROUPS[0]:
+		return Status.PASS if rule in [Rule.FREE_HANDS, Rule.FREE_FEET, Rule.NO_CUFFS] else Status.FAIL
 	var ok := false
 	match rule:
 		Rule.WRISTS: ok = body.covered_by_suit(&"wrist") or body.is_worn(&"wrist") or body.is_worn(body.Upper.WRIST_SLOT) or body.jacket_wrist() or body.is_worn(&"armbinder")
