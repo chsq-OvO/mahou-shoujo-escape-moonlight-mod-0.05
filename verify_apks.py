@@ -1,57 +1,15 @@
-# Static verification of the Moonlight-console 0.04 Android APK.
-# Compares every entry against the verified official APK and the converted GDC.
-import hashlib, os, struct, sys, zipfile
-sys.stdout.reconfigure(encoding="utf-8")
-# Layout: <project>/_update_0.04/verify_apks.py; keep the check portable.
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(ROOT, "_update_0.04", "official_downloads", "MahouEscape-0.04-Android.apk")
-UPDATE = os.path.join(ROOT, "_update_0.04")
-OUT = os.path.join(UPDATE, "apk_out")
-SIG = {"META-INF/MANIFEST.MF", "META-INF/FACTORY.SF", "META-INF/FACTORY.RSA"}
-OFFICIAL_SHA = "37960a418ca716b1c38bc8ca996823698fd8550a0833fc4d9aaa22484047aa95"
+"""Verify the exact 0.05fix delta, signatures and Android metadata."""
+import shutil, hashlib, os, struct, zipfile, subprocess, re
+from build_apk import (SRC, OUT, BASE, SCRIPTS, GDC_DIRS, NAME, NEW_GDC as added,
+                       OFFICIAL_SHA256 as OFFICIAL_SHA, SIG_FILES as SIG)
 
-MOD_GDC = {
-    "assets/player/player.gdc", "assets/player/body_parts.gdc", "assets/player/inventory.gdc", "assets/player/talent_build.gdc",
-    "assets/factory/command_panel.gdc", "assets/factory/portrait_panel.gdc", "assets/factory/hook_trial.gdc",
-    "assets/factory/struggle_trial.gdc", "assets/factory/foot_placement.gdc", "assets/factory/inventory_bar.gdc",
-    "assets/factory/save_slots.gdc", "assets/factory/pause_menu.gdc", "assets/factory/cosmetic_restraints.gdc",
-    "assets/factory/moonlight_console/trainer.gdc", "assets/factory/moonlight_console/console_util.gdc",
-    "assets/factory/factory.gdc", "assets/factory/title_screen.gdc",
-    "assets/mods/k9/distribution.gdc",
-    "assets/player/escape_progress.gdc",
-    "assets/factory/run_state.gdc",
-    "assets/factory/save_menu.gdc",
-    "assets/factory/talent_menu.gdc",
-    "assets/factory/escape_report.gdc",
-    "assets/factory/save_transfer_test.gdc",
-    "assets/factory/archive_menu.gdc",
-    "assets/factory/posture_controls.gdc",
-    "assets/factory/gate_rules.gdc",
-    "assets/player/techniques.gdc",
-    "assets/mods/k9/portrait_rules.gdc",
-    "assets/factory/spell_slot.gdc",
-    "assets/factory/magic_hud.gdc",
-    "assets/factory/worn_grid.gdc",
-    "assets/factory/display_options.gdc",
-    "assets/factory/audio_menu.gdc",
-}
-NEW_GDC = {
-    "assets/factory/cosmetic_restraints.gdc",
-    "assets/factory/moonlight_console/trainer.gdc",
-    "assets/factory/moonlight_console/console_util.gdc",
-    "assets/factory/save_transfer_test.gdc",
-}
-REMAPS = {
-    "assets/factory/cosmetic_restraints.gd.remap": b'[remap]\n\npath="res://factory/cosmetic_restraints.gdc"\n',
-    "assets/factory/moonlight_console/trainer.gd.remap": b'[remap]\n\npath="res://factory/moonlight_console/trainer.gdc"\n',
-    "assets/factory/moonlight_console/console_util.gd.remap": b'[remap]\n\npath="res://factory/moonlight_console/console_util.gdc"\n',
-    "assets/factory/save_transfer_test.gd.remap": b'[remap]\n\npath="res://factory/save_transfer_test.gdc"\n',
-}
+MOD_GDC = {"assets/" + p for p in SCRIPTS}
+NEW_GDC = {"assets/" + p for p in added}
+REMAPS = {"assets/" + p[:-1] + ".remap": f'[remap]\n\npath="res://{p}"\n'.encode() for p in added}
 NEW = NEW_GDC | set(REMAPS)
 MOD = MOD_GDC | set(REMAPS) | {"assets/assets.sparsepck"}
-GDC_DIRS = {"coexist": os.path.join(UPDATE, "compiled_android")}
-FILES = {"coexist": ("unsigned-coexist.apk", "final-coexist.apk")}
-
+signed = BASE / "out_accept" / (NAME + ".apk")
+FILES = {"coexist": ("unsigned-coexist.apk", signed)}
 
 def parse_dir(data):
     magic, ver, maj, minr, pat, flags = struct.unpack_from("<I5I", data, 0)
@@ -86,9 +44,9 @@ src_names = [i.filename for i in zs.infolist()]; src_set = set(src_names)
 assert len(src_set) == len(src_names) and SIG <= src_set
 expected_names = (src_set - SIG) | NEW
 hdr, idx = parse_dir(zs.read("assets/assets.sparsepck"))
-assert len(idx) == 4519
-assert len(MOD_GDC) == 34 and len(NEW_GDC) == len(REMAPS) == 4
-assert len(NEW) == 8 and not NEW.intersection(src_set)
+assert len(idx) == 4877
+assert len(MOD_GDC) == 32 and len(NEW_GDC) == len(REMAPS) == 3
+assert len(NEW) == 6 and not NEW.intersection(src_set)
 src_by = {p: (ofs, size, md5, fl) for p, ofs, size, md5, fl in idx}
 print(f"official: {len(src_names)} zip entries, {len(idx)} sparse-index entries")
 
@@ -108,7 +66,7 @@ for variant in ("coexist",):
         assert expected_names <= set(names), sorted(expected_names - set(names))[:5]
         # index
         h2, idx2 = parse_dir(z.read("assets/assets.sparsepck"))
-        assert h2 == hdr and len(idx2) == len(idx) + len(NEW) == 4527, len(idx2)
+        assert h2 == hdr and len(idx2) == len(idx) + len(NEW) == 4883, len(idx2)
         by = {p: (ofs, size, md5, fl) for p, ofs, size, md5, fl in idx2}
         assert len(by) == len(idx2)
         for p, ofs, size, md5, fl in idx2:
@@ -119,7 +77,7 @@ for variant in ("coexist",):
         assert set(src_by) <= set(by)
         changed = sorted(p for p, old in src_by.items() if by[p] != old)
         expected_changed = sorted(p[len("assets/"):] for p in MOD_GDC if p not in NEW_GDC)
-        assert len(changed) == len(expected_changed) == 30
+        assert len(changed) == len(expected_changed) == 29
         assert changed == expected_changed, (changed, expected_changed)
         # gdc bytes / remaps / untouched official entries
         for p in sorted(MOD_GDC):
@@ -141,5 +99,27 @@ for variant in ("coexist",):
         man, arsc = z.read("AndroidManifest.xml"), z.read("resources.arsc")
         assert "org.mahou.escape.factory".encode("utf-16le") not in man and man.count("org.mahou.escape.modpack".encode("utf-16le")) == 3
         assert "逃出地下工厂".encode("utf-16le") not in arsc and arsc.count("地下工厂改版".encode("utf-16le")) == 42
-        print(f"   index 4527; replaced {len(changed)}; added {len(NEW)}; gdc {len(MOD_GDC)} exact; remaps {len(REMAPS)}; unchanged bytes {compared}; coexist manifest/arsc OK; extra sig entries {len(extra_sig)}")
+        print(f"   index 4883; replaced {len(changed)}; added {len(NEW)}; gdc {len(MOD_GDC)} exact; remaps {len(REMAPS)}; unchanged bytes {compared}; coexist manifest/arsc OK; extra sig entries {len(extra_sig)}")
 print("ALL ANDROID STATIC CHECKS PASSED (coexist unsigned+signed)")
+
+bt = BASE.parent / "apk/tools/bt/android-15"
+java = BASE.parent / "apk/tools/jdk/jdk-17.0.21.1+2/bin/java.exe"
+def inspect(*args):
+    data = subprocess.check_output(list(args), stderr=subprocess.STDOUT)
+    return data.decode("utf-8", errors="replace")
+
+signature = inspect(java, "-jar", bt/"lib/apksigner.jar", "verify", "--verbose", "--print-certs", signed)
+print(signature)
+for v in (2,3):
+    assert re.search(rf"Verified using v{v} scheme .*: true", signature)
+assert "certificate SHA-256 digest: be682692969eba394cc9baef5f86c2785f36fbeaca97ed4f6b1caa58291b0edd" in signature
+# aapt.exe on Windows needs an ASCII relative path, even for UTF-8 output.
+link = OUT / "signed-check.apk"
+shutil.copyfile(signed,link)
+assert sha256_file(link) == sha256_file(signed)
+badging = subprocess.check_output([bt/"aapt.exe","dump","badging",link.name],cwd=OUT).decode("utf-8")
+subprocess.run([bt/"zipalign.exe","-c","-p","4",link.name],cwd=OUT,check=True)
+print(badging)
+assert "package: name='org.mahou.escape.modpack' versionCode='21' versionName='0.05'" in badging
+assert "application-label:'地下工厂改版'" in badging
+print("Signature and badging OK")

@@ -1,7 +1,5 @@
-# Build the standard coexist Android APK for the Moonlight-console 0.04.
-# It keeps the usual coexist package/label/signature so it replaces an earlier
-# coexist install. The separate pure-appearance edition was removed on
-# 2026-12-26; the standard workshop still offers its pure-appearance mode.
+"""Build the unsigned 0.05 coexist package from upstream 0.05fix."""
+from pathlib import Path
 import hashlib
 import os
 import struct
@@ -9,68 +7,23 @@ import sys
 import zipfile
 
 sys.stdout.reconfigure(encoding="utf-8")
-# Layout: <project>/_update_0.04/build_apk.py; keep the build portable.
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(ROOT, "_update_0.04", "official_downloads", "MahouEscape-0.04-Android.apk")
-UPDATE = os.path.join(ROOT, "_update_0.04")
-WORK = os.path.join(UPDATE, "android_work")
-OUT = os.path.join(UPDATE, "apk_out")
-os.makedirs(WORK, exist_ok=True)
-os.makedirs(OUT, exist_ok=True)
-
-OFFICIAL_SHA256 = "37960a418ca716b1c38bc8ca996823698fd8550a0833fc4d9aaa22484047aa95"
-OFFICIAL_SIZE = 313211898
-
-SCRIPTS = {
-    "player/player.gdc": "player.gdc",
-    "player/body_parts.gdc": "body_parts.gdc",
-    "player/inventory.gdc": "inventory.gdc",
-    "player/talent_build.gdc": "talent_build.gdc",
-    "factory/command_panel.gdc": "command_panel.gdc",
-    "factory/portrait_panel.gdc": "portrait_panel.gdc",
-    "factory/hook_trial.gdc": "hook_trial.gdc",
-    "factory/struggle_trial.gdc": "struggle_trial.gdc",
-    "factory/foot_placement.gdc": "foot_placement.gdc",
-    "factory/inventory_bar.gdc": "inventory_bar.gdc",
-    "factory/save_slots.gdc": "save_slots.gdc",
-    "factory/pause_menu.gdc": "pause_menu.gdc",
-    "factory/cosmetic_restraints.gdc": "cosmetic_restraints.gdc",
-    "factory/moonlight_console/trainer.gdc": "trainer.gdc",
-    "factory/moonlight_console/console_util.gdc": "console_util.gdc",
-    "factory/factory.gdc": "factory.gdc",
-    "factory/title_screen.gdc": "title_screen.gdc",
-    "mods/k9/distribution.gdc": "distribution.gdc",
-    "player/escape_progress.gdc": "escape_progress.gdc",
-    "factory/run_state.gdc": "run_state.gdc",
-    "factory/save_menu.gdc": "save_menu.gdc",
-    "factory/talent_menu.gdc": "talent_menu.gdc",
-    "factory/escape_report.gdc": "escape_report.gdc",
-    "factory/save_transfer_test.gdc": "save_transfer_test.gdc",
-    "factory/archive_menu.gdc": "archive_menu.gdc",
-    "factory/posture_controls.gdc": "posture_controls.gdc",
-    "factory/gate_rules.gdc": "gate_rules.gdc",
-    "player/techniques.gdc": "techniques.gdc",
-    "mods/k9/portrait_rules.gdc": "portrait_rules.gdc",
-    "factory/spell_slot.gdc": "spell_slot.gdc",
-    "factory/magic_hud.gdc": "magic_hud.gdc",
-    "factory/worn_grid.gdc": "worn_grid.gdc",
-    "factory/display_options.gdc": "display_options.gdc",
-    "factory/audio_menu.gdc": "audio_menu.gdc",
-}
-REMAPS = {
-    "factory/cosmetic_restraints.gd.remap": "cosmetic_restraints.gd.remap",
-    "factory/moonlight_console/trainer.gd.remap": "trainer.gd.remap",
-    "factory/moonlight_console/console_util.gd.remap": "console_util.gd.remap",
-    "factory/save_transfer_test.gd.remap": "save_transfer_test.gd.remap",
-}
-# New paths that do not exist in the official APK index (4 gdc + 4 remaps).
-NEW_GDC = {
-    "factory/cosmetic_restraints.gdc",
-    "factory/moonlight_console/trainer.gdc",
-    "factory/moonlight_console/console_util.gdc",
-    "factory/save_transfer_test.gdc",
-}
+REPO = Path(__file__).resolve().parent
+BASE = REPO.parent
+UPDATE = BASE / "staging"
+WORK = UPDATE / "android_work"
+OUT = UPDATE / "apk_out"
+SRC = BASE / "official_downloads/MahouEscape-0.05fix-Android.apk"
+for folder in (WORK, OUT):
+    folder.mkdir(parents=True, exist_ok=True)
+OFFICIAL_SHA256 = "ba654dd3d335a4cfa9d384cf2e552450d5a29d7ca5c5f8cfc604602c4574eaee"
+OFFICIAL_SIZE = 401909928
+MOD = REPO / "new_mod"
+SCRIPTS = {p.relative_to(MOD).as_posix() + "c": p.name + "c" for p in sorted(MOD.rglob("*.gd"))}
+assert len(set(SCRIPTS.values())) == len(SCRIPTS)
+NEW_GDC = {p for p in SCRIPTS if not (BASE / "upstream_0.05fix_src" / p[:-1]).exists()}
+REMAPS = {p[:-1] + ".remap": SCRIPTS[p][:-1] + ".remap" for p in NEW_GDC}
 NEW_FILES = NEW_GDC | set(REMAPS)
+NAME = "逃出地下工厂_改版_0.05"
 SIG_FILES = {"META-INF/MANIFEST.MF", "META-INF/FACTORY.SF", "META-INF/FACTORY.RSA"}
 EXPECTED_MTIME_NEW = (2026, 12, 27, 0, 0, 0)
 GDC_DIRS = {
@@ -140,7 +93,7 @@ def main():
     assert zsrc.testzip() is None and SIG_FILES <= orig_names
     header_o, base_entries = parse_pck_dir(zsrc.read("assets/assets.sparsepck"))
     by_official = {e[0]: e for e in base_entries}
-    assert len(by_official) == len(base_entries) == 4519
+    assert len(by_official) == len(base_entries) == 4877
     for p, ofs, size, md5, fl in base_entries:
         n = "assets/" + p
         data = zsrc.read(n)
@@ -148,8 +101,8 @@ def main():
     print("official sparse index checked:", len(base_entries), "entries; all sizes/md5 match")
 
     existing_targets = [rel for rel in SCRIPTS if rel in by_official]
-    assert len(SCRIPTS) == 34 and len(existing_targets) == 30
-    assert len(NEW_GDC) == len(REMAPS) == 4 and len(NEW_FILES) == 8
+    assert len(SCRIPTS) == 32 and len(existing_targets) == 29
+    assert len(NEW_GDC) == len(REMAPS) == 3 and len(NEW_FILES) == 6
     assert set(existing_targets) == set(SCRIPTS) - NEW_GDC
     assert not (NEW_FILES & set(by_official)) and not (set(REMAPS) & set(by_official))
     print(f"existing official scripts to replace: {len(existing_targets)}; new gdc/remap files: {len(NEW_FILES)}")
@@ -164,7 +117,11 @@ def main():
         assert d.count(a) == 3
         d = d.replace(a, b)
         assert a not in d and b in d
-        return d
+        # Keep all UTF-16 pool offsets unchanged, including the terminator.
+        old = b"\x07\x00" + "0.05fix".encode("utf-16le") + bytes(2)
+        new = b"\x04\x00" + "0.05".encode("utf-16le") + bytes(8)
+        assert d.count(old) == 1 and len(old) == len(new)
+        return d.replace(old, new)
 
     def patched_arsc():
         d = zsrc.read("resources.arsc")
@@ -213,7 +170,7 @@ def main():
         new_index = build_pck_dir(header_o, entries)
         h2, e2 = parse_pck_dir(new_index)
         assert h2 == header_o and e2 == entries
-        assert len(entries) == len(base_entries) + len(NEW_FILES) == 4527, len(entries)
+        assert len(entries) == len(base_entries) + len(NEW_FILES) == 4883, len(entries)
         replacements["assets/assets.sparsepck"] = new_index
         print(f"  [{variant}] sparse index: {len(entries)} entries, {len(new_index)} bytes")
         return replacements

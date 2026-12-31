@@ -1,0 +1,3155 @@
+diff --git a/factory/audio_menu.gd b/factory/audio_menu.gd
+index 04bfd26..8f13035 100644
+--- a/factory/audio_menu.gd
++++ b/factory/audio_menu.gd
+@@ -4,6 +4,7 @@ signal closed
+ signal lighting_changed
+ signal interface_changed
+ signal opacity_changed(percent: Vector2i)
++signal layout_changed
+ 
+ const DisplayOptions := preload("res://factory/display_options.gd")
+ 
+@@ -54,6 +55,7 @@ var opacity_sliders: Array[HSlider] = []
+ var _opacity_dirty := false
+ var notice: Label
+ var qualities: Array[Button] = []
++var layout_options: Array[Button] = []
+ var tabs: Array[Button] = []
+ 
+ func _ready() -> void:
+@@ -203,6 +205,26 @@ func _make_video_page() -> void:
+ 		interface_changed.emit()
+ 	)
+ 
++	var layout_row := HBoxContainer.new()
++	video_page.add_child(layout_row)
++	layout_row.add_child(Style.label("界面布局",23,Style.Print,true))
++	var layout_group := ButtonGroup.new()
++	for index in 2:
++		var option := _button(layout_row, "新版对调" if index == 0 else "原版界面", 0)
++		layout_options.append(option)
++		option.toggle_mode = true
++		option.button_group = layout_group
++		option.button_pressed = DisplayOptions.swapped_ui == (index == 0)
++		option.size_flags_horizontal = SIZE_EXPAND_FILL
++		option.tooltip_text = "展开装备栏时，技能在右列，装备与状态在底部" if index == 0 else "技能在底部，装备与状态在右列"
++		option.pressed.connect(func():
++			var wanted := index == 0
++			if wanted == DisplayOptions.swapped_ui: return
++			var saved := DisplayOptions.store_option("ui","swapped",wanted)
++			notice.text = "" if saved else "本次生效，尚未保存"
++			layout_changed.emit()
++		)
++
+ func _opacity_control(row: HBoxContainer, caption: String, axis: int) -> void:
+ 	var column := VBoxContainer.new()
+ 	column.size_flags_horizontal = SIZE_EXPAND_FILL
+diff --git a/factory/command_panel.gd b/factory/command_panel.gd
+index e08d01e..cb137bc 100644
+--- a/factory/command_panel.gd
++++ b/factory/command_panel.gd
+@@ -2,9 +2,11 @@ extends Control
+ 
+ const Keys := preload("res://factory/key_bindings.gd")
+ 
+-const DisplayOptions := preload("res://factory/display_options.gd")
+ const Playfield := preload("res://factory/playfield.gd")
++const DisplayOptions := preload("res://factory/display_options.gd")
+ const MaxGearHeight := 262.0
++const SwappedEquipHeight := 196.0
++const SwappedEffectsHeight := 56.0
+ const Portrait := preload("res://factory/portrait_panel.gd")
+ const Vital := preload("res://factory/vital_meter.gd")
+ const Binding := preload("res://player/restraint.gd")
+@@ -34,6 +36,7 @@ var side := Panel.new()
+ var bead_view := preload("res://factory/bead_view.gd").new()
+ var portrait := Portrait.new()
+ var portrait_flip := Button.new()
++var portrait_zoom := Button.new()
+ var opacity_rail := Control.new()
+ var suit_slider := VSlider.new()
+ var blindfold_slider := VSlider.new()
+@@ -41,6 +44,22 @@ var portrait_facing := Portrait.Facing.AUTO
+ var portrait_back_slot: StringName
+ var _before_preview_slot: StringName
+ var _before_preview_facing := Portrait.Facing.AUTO
++var portrait_view: Control
++var portrait_view_layer: CanvasLayer
++var big_clip: Control
++var portrait_big := Portrait.new()
++var big_title := Label.new()
++var big_turn := Button.new()
++var big_rotate := Button.new()
++var big_zoom_out := Button.new()
++var big_zoom_in := Button.new()
++var big_zoom_label := Label.new()
++var big_close := Button.new()
++var big_zoom := 1.6
++var big_rotated := false
++const BIG_ZOOM_MIN := 1.0
++const BIG_ZOOM_MAX := 2.8
++const BIG_ZOOM_STEP := 0.3
+ var anatomy := Panel.new()
+ var anatomy_list := VBoxContainer.new()
+ var worn_grid := preload("res://factory/worn_grid.gd").new()
+@@ -67,6 +86,7 @@ var status_rail := Panel.new()
+ var _shown_dexterity := -1
+ var _layout_pending := false
+ var shortcut_top := 0.0
++var _shown_swapped := false
+ var room_plate := PanelContainer.new()
+ var shift_home := MarginContainer.new()
+ var top_bar := Control.new()
+@@ -197,21 +217,32 @@ func _ready() -> void:
+ 	process_mode = Node.PROCESS_MODE_ALWAYS
+ 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+ 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
++	_shown_swapped = DisplayOptions.swapped_ui
+ 	_surface(dock, Color("#0d1225"))
+ 	_surface(item_dock, Color("#0d1225"))
+-	_surface(spell_dock, Color("#0d1225"))
+ 	_surface(side, Style.Ocean)
++	_surface(spell_dock, Color("#0d1225"))
+ 	add_child(portrait)
+ 	add_child(portrait_flip)
++	add_child(portrait_zoom)
+ 	_button(portrait_flip, "")
+ 	portrait_flip.icon = Gear.texture(Gear.Mark.TURN)
+ 	portrait_flip.add_theme_constant_override("icon_max_width",24)
+ 	portrait_flip.hide()
+ 	portrait_flip.pressed.connect(_flip_portrait)
++	_button(portrait_zoom, "放大")
++	portrait_zoom.custom_minimum_size = Vector2(68, 34)
++	portrait_zoom.z_index = 12
++	portrait_zoom.tooltip_text = "放大查看主角立绘（可单独转向、旋转和缩放）"
++	portrait_zoom.accessibility_name = portrait_zoom.tooltip_text
++	portrait_zoom.pressed.connect(_toggle_portrait_view)
++	_build_portrait_view()
+ 	portrait.add_child(opacity_rail)
+ 	opacity_rail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+ 	_opacity_control(blindfold_slider, "眼罩", Gear.Mark.MASK, Style.Mint, portrait.set_blindfold_opacity)
+-	_opacity_control(suit_slider, "拘束衣", Gear.Mark.ZIP, Style.Gold, func(value: float): portrait.set_suit_opacity(actor.body,value))
++	# Use the displayed body (real body in mode 3, cosmetic twin otherwise), so the
++	# new opacity slider also works for appearance-only suits.
++	_opacity_control(suit_slider, "拘束衣", Gear.Mark.ZIP, Style.Gold, func(value: float): portrait.set_suit_opacity(actor.view_body(),value))
+ 	status_home = sheet.effects.get_parent()
+ 	sheet.selection_changed.connect(_sync_selection)
+ 	sheet.rope_preview_changed.connect(_show_rope_preview)
+@@ -415,6 +446,7 @@ func _ready() -> void:
+ 			_sync_equipment_label()
+ 	)
+ 	actor.body.equipment_changed.connect(_equipment_changed)
++	if actor.cosmetic_body: actor.cosmetic_body.equipment_changed.connect(_equipment_changed)
+ 	actor.inventory.changed.connect(_refresh_actions)
+ 	actor.posture_changed.connect(func(_p):
+ 		_refresh_actions()
+@@ -422,8 +454,14 @@ func _ready() -> void:
+ 	)
+ 	actor.stamina_changed.connect(_sync_endurance)
+ 	mana.bind(actor)
+-	actor.pleasure.value_changed.connect(portrait.refresh_expression.bind(actor.body).unbind(1))
+-	actor.pleasure.changed.connect(portrait.refresh_expression.bind(actor.body))
++	actor.pleasure.value_changed.connect(func(_change := 0.0): portrait.refresh_expression(actor.view_body()))
++	actor.pleasure.changed.connect(func(): portrait.refresh_expression(actor.view_body()))
++	actor.pleasure.value_changed.connect(func(_change := 0.0):
++		if portrait_view and portrait_view.visible: portrait_big.refresh_expression(actor.view_body())
++	)
++	actor.pleasure.changed.connect(func():
++		if portrait_view and portrait_view.visible: portrait_big.refresh_expression(actor.view_body())
++	)
+ 	_sync_endurance()
+ 	pleasure.display_pleasure(actor.pleasure)
+ 	_sync_fall()
+@@ -603,7 +641,7 @@ func _layout_status(gear_height: float) -> void:
+ 	if in_sheet: return
+ 	if not status_rail.visible:
+ 		# The strip absorbs changes in action count to keep shortcuts stable.
+-		strip.custom_minimum_size.y = 72.0 + MaxGearHeight - gear_height
++		strip.custom_minimum_size.y = SwappedEffectsHeight if anatomy.get_parent() == self else 72.0 + MaxGearHeight - gear_height
+ 		return
+ 	# Leave both log lines above the extra columns and two speech cards below.
+ 	var top := ceilf(tab.get_rect().end.y + 6)
+@@ -624,6 +662,7 @@ func _actions_location() -> void:
+ 		worn_grid.reparent(grid_host,false)
+ 		if not in_sheet: anatomy_list.move_child(worn_grid,1)
+ 		worn_grid.set_expanded(in_sheet)
++	worn_grid.set_horizontal(not in_sheet and DisplayOptions.swapped_ui and not Playfield.folded)
+ 	var host := studio_home if in_sheet else eq_heading
+ 	if sheet.studio.get_parent() != host:
+ 		sheet.studio.compact = not in_sheet
+@@ -642,6 +681,7 @@ func _actions_location() -> void:
+ 		sheet.reset_trial()
+ 		sheet._refresh_selected()
+ 	_sync_selection()
++	_queue_layout()
+ 
+ func _modal_changed() -> void:
+ 	if not practice.shade.visible:
+@@ -662,7 +702,7 @@ func _equipment_changed() -> void:
+ 			if actor.body.effective_binding_at(point) and not actor.body.covered_by_tape(point):
+ 				first_worn = point
+ 				break
+-	portrait.show_equipment(actor.body, sheet.rope_preview)
++	portrait.show_equipment(actor.view_body(), sheet.rope_preview)
+ 	# Accessories do not move focus away from a deliberately selected empty site.
+ 	var fallback: bool = first_worn != &"" and not sheet.displayed_binding(sheet.selected) and not actor.body.binding_at(first_worn).trait_of("accessory")
+ 	if (fallback or (just_suited and actor.body.covered_by_suit(sheet.selected))) and not sheet.backdrop.visible and not sheet.field_read and not actor.casting_equipment_spell():
+@@ -680,16 +720,191 @@ func _flip_portrait() -> void:
+ 	portrait_facing = Portrait.Facing.BACK if portrait.figure.visible else Portrait.Facing.FRONT
+ 	_sync_portrait()
+ 
++func _build_portrait_view() -> void:
++	portrait_view_layer = CanvasLayer.new()
++	portrait_view_layer.layer = 70
++	add_child(portrait_view_layer)
++	portrait_view = Control.new()
++	portrait_view.name = "PortraitZoomView"
++	portrait_view.visible = false
++	portrait_view.mouse_filter = Control.MOUSE_FILTER_STOP
++	portrait_view_layer.add_child(portrait_view)
++	portrait_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
++	var shade := ColorRect.new()
++	shade.color = Color(0.02, 0.03, 0.08, 0.94)
++	shade.mouse_filter = Control.MOUSE_FILTER_STOP
++	portrait_view.add_child(shade)
++	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
++	big_clip = Control.new()
++	big_clip.name = "BigPortraitClip"
++	big_clip.clip_contents = true
++	big_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
++	portrait_view.add_child(big_clip)
++	portrait_big.framed = false
++	big_clip.add_child(portrait_big)
++	portrait_big.mouse_filter = Control.MOUSE_FILTER_IGNORE
++	big_title.text = "主角立绘 · 放大查看（下方可单独转身 / 旋转 / 缩放）"
++	big_title.add_theme_font_override("font", DisplayFont)
++	big_title.add_theme_font_size_override("font_size", 28)
++	big_title.add_theme_color_override("font_color", Color("#ffe5b5"))
++	big_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
++	big_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
++	big_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
++	portrait_view.add_child(big_title)
++	for b in [big_turn, big_rotate, big_zoom_out, big_zoom_in, big_close]:
++		_button(b, "")
++		b.add_theme_font_size_override("font_size", 18)
++		b.custom_minimum_size = Vector2(0, 50)
++		portrait_view.add_child(b)
++	big_turn.pressed.connect(_flip_portrait)
++	big_rotate.pressed.connect(_rotate_big_portrait)
++	big_zoom_out.pressed.connect(_zoom_big_portrait.bind(-BIG_ZOOM_STEP))
++	big_zoom_in.pressed.connect(_zoom_big_portrait.bind(BIG_ZOOM_STEP))
++	big_close.pressed.connect(_close_portrait_view)
++	big_zoom_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
++	big_zoom_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
++	big_zoom_label.add_theme_font_size_override("font_size", 21)
++	big_zoom_label.add_theme_color_override("font_color", Highlight)
++	big_zoom_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
++	portrait_view.add_child(big_zoom_label)
++	_sync_big_controls()
++
++func _toggle_portrait_view() -> void:
++	if portrait_view == null: return
++	if portrait_view.visible:
++		_close_portrait_view()
++	else:
++		_open_portrait_view()
++
++func _open_portrait_view() -> void:
++	portrait_view.visible = true
++	_layout_portrait_view()
++	_sync_big_portrait()
++	_sync_big_controls()
++
++func _close_portrait_view() -> void:
++	if portrait_view: portrait_view.visible = false
++
++func _zoom_big_portrait(delta: float) -> void:
++	big_zoom = clampf(snappedf(big_zoom + delta, 0.05), BIG_ZOOM_MIN, BIG_ZOOM_MAX)
++	if portrait_big:
++		portrait_big.scale = Vector2(big_zoom, big_zoom)
++	_sync_big_controls()
++
++func _rotate_big_portrait() -> void:
++	big_rotated = not big_rotated
++	big_zoom = 1.0
++	_layout_portrait_view()
++	_sync_big_controls()
++
++func _sync_big_controls() -> void:
++	if big_turn == null: return
++	var has_back: bool = portrait_back_slot != &"" and actor != null and not actor.body.miracle_rank
++	if not has_back:
++		big_turn.disabled = true
++		big_turn.text = "转身：无背面"
++		big_turn.tooltip_text = "当前外观没有可显示的背面立绘"
++	elif portrait.figure != null and portrait.figure.visible:
++		big_turn.disabled = false
++		big_turn.text = "转身：看背面"
++		big_turn.tooltip_text = "切换到背面立绘"
++	else:
++		big_turn.disabled = false
++		big_turn.text = "转身：看正面"
++		big_turn.tooltip_text = "切换回正面立绘"
++	big_turn.accessibility_name = big_turn.tooltip_text
++	big_rotate.text = "旋转回正" if big_rotated else "旋转90°"
++	big_rotate.tooltip_text = "恢复直立（0°）" if big_rotated else "逆时针旋转 90°"
++	big_rotate.accessibility_name = big_rotate.tooltip_text
++	big_zoom_out.disabled = big_zoom <= BIG_ZOOM_MIN + 0.001
++	big_zoom_in.disabled = big_zoom >= BIG_ZOOM_MAX - 0.001
++	big_zoom_label.text = "%d%%" % roundi(big_zoom * 100.0)
++	big_zoom_out.text = "－ 缩小"
++	big_zoom_in.text = "＋ 放大"
++	big_close.text = "关闭"
++	big_zoom_out.tooltip_text = "缩小立绘"
++	big_zoom_in.tooltip_text = "放大立绘"
++	big_close.tooltip_text = "关闭放大立绘"
++	big_zoom_out.accessibility_name = big_zoom_out.tooltip_text
++	big_zoom_in.accessibility_name = big_zoom_in.tooltip_text
++	big_close.accessibility_name = big_close.tooltip_text
++
++func _layout_portrait_view() -> void:
++	if portrait_view == null or not portrait_view.visible: return
++	var vp := size
++	if vp.x < 100.0 or vp.y < 100.0: vp = get_viewport_rect().size
++	portrait_view.position = Vector2.ZERO
++	portrait_view.size = vp
++	var side := clampf(vp.x * 0.04, 12.0, 40.0)
++	var top := 12.0
++	var title_h := 46.0
++	var gap := 8.0
++	var bottom_h := 54.0
++	_place(big_title, side, top, maxf(10.0, vp.x - side * 2.0), title_h)
++	var clip_y := top + title_h + gap
++	var clip_h := maxf(180.0, vp.y - clip_y - bottom_h - 16.0)
++	var clip_w := 0.0
++	var clip_x := 0.0
++	if big_rotated:
++		# Lay the tall portrait sideways so its long side uses the full screen width:
++		# on a phone this makes the figure several times larger than the upright HUD frame.
++		clip_w = vp.x - side * 2.0
++		clip_x = side
++		_place(big_clip, clip_x, clip_y, clip_w, clip_h)
++		var base_h := minf(clip_w * 0.96, (clip_h / Playfield.PORTRAIT_ASPECT) * 0.96)
++		var base_w := base_h * Playfield.PORTRAIT_ASPECT
++		portrait_big.size = Vector2(base_w, base_h)
++		portrait_big.position = Vector2((clip_w - base_w) * 0.5, (clip_h - base_h) * 0.5)
++		portrait_big.pivot_offset = Vector2(base_w * 0.5, base_h * 0.5)
++		portrait_big.rotation_degrees = -90.0
++	else:
++		var base_w := clip_h * Playfield.PORTRAIT_ASPECT
++		clip_w = minf(vp.x - side * 2.0, maxf(base_w + 20.0, minf(vp.x * 0.64, base_w * 2.9 + 48.0)))
++		clip_x = roundf((vp.x - clip_w) * 0.5)
++		_place(big_clip, clip_x, clip_y, clip_w, clip_h)
++		portrait_big.size = Vector2(base_w, clip_h)
++		portrait_big.position = Vector2((clip_w - base_w) * 0.5, 0.0)
++		portrait_big.pivot_offset = Vector2(base_w * 0.5, 0.0)
++		portrait_big.rotation_degrees = 0.0
++	portrait_big.scale = Vector2(big_zoom, big_zoom)
++	var by := clip_y + clip_h + 8.0
++	var btn_gap := 8.0
++	var total_w := minf(vp.x - side * 2.0, 920.0)
++	var start_x := roundf((vp.x - total_w) * 0.5)
++	var avail := total_w - btn_gap * 5.0
++	var widths := [avail * 0.24, avail * 0.17, avail * 0.14, avail * 0.11, avail * 0.14, avail * 0.20]
++	var nodes: Array = [big_turn, big_rotate, big_zoom_out, big_zoom_label, big_zoom_in, big_close]
++	var x := start_x
++	for i in 6:
++		var node: Control = nodes[i]
++		_place(node, x, by, widths[i], bottom_h)
++		x += widths[i] + btn_gap
++
++func _sync_big_portrait() -> void:
++	if portrait_big == null or not portrait_big.is_inside_tree(): return
++	if portrait_big.size.x < 10.0 or portrait_big.size.y < 10.0: _layout_portrait_view()
++	var view = actor.view_body()
++	portrait_big.show_equipment(view, sheet.rope_preview)
++	portrait_big.show_facing(view, sheet.selected, portrait_facing)
++	portrait_big.refresh_expression(view)
++	portrait_big.queue_redraw()
++
++func _unhandled_input(event: InputEvent) -> void:
++	if portrait_view and portrait_view.visible and event.is_action_pressed("ui_cancel"):
++		_close_portrait_view()
++		get_viewport().set_input_as_handled()
++
+ func _show_rope_preview() -> void:
+-	portrait.show_equipment(actor.body, sheet.rope_preview)
++	portrait.show_equipment(actor.view_body(), sheet.rope_preview)
+ 	_sync_portrait()
+ 	_layout()
+ 
+ func _sync_beads() -> void:
+-	bead_view.sync(actor.body,portrait)
++	bead_view.sync(actor.view_body(),portrait)
+ 
+ func _sync_portrait() -> void:
+-	var slot := portrait.active_back_slot(sheet.body)
++	var view = actor.view_body()
++	var slot := portrait.active_back_slot(view)
+ 	if slot != portrait_back_slot:
+ 		# A temporary fitting must not undo a pinned view of unchanged equipment.
+ 		if slot == &"rope_upper":
+@@ -709,7 +924,8 @@ func _sync_portrait() -> void:
+ 			_portrait_background(DisplayOptions.hud_opacity.y)
+ 	_sync_beads()
+ 	portrait_flip.visible = slot != &"" and not actor.body.miracle_rank
+-	portrait.show_facing(sheet.body, sheet.selected, portrait_facing)
++	portrait_zoom.visible = portrait.get_parent() == self
++	portrait.show_facing(view, sheet.selected, portrait_facing)
+ 	var front: bool = not portrait.fixed_outfit and portrait.figure.visible and portrait.get_parent() == self and not actor.body.miracle_rank
+ 	suit_slider.get_parent().visible = front and slot == Binding.SUIT_FRONT
+ 	blindfold_slider.get_parent().visible = front and portrait.blindfold.visible
+@@ -717,6 +933,9 @@ func _sync_portrait() -> void:
+ 	portrait_flip.text = "看背面" if portrait.figure.visible else "看正面"
+ 	portrait_flip.tooltip_text = "显示背后立绘" if portrait.figure.visible else "显示正面立绘"
+ 	portrait_flip.accessibility_name = portrait_flip.tooltip_text
++	if portrait_view and portrait_view.visible:
++		_sync_big_portrait()
++		_sync_big_controls()
+ 
+ func _sync_selection() -> void:
+ 	if _shown_slot != sheet.selected:
+@@ -851,12 +1070,22 @@ func _layout() -> void:
+ 	var header_width := size.x - tools_width
+ 	var stats_height := Playfield.HEADER
+ 	var rail_top := size.y - Playfield.DOCK
++	var bag_min: Vector2 = bag.get_combined_minimum_size()
++	# When thigh storage adds its two-cell strip above the 8 pockets, reserve the
++	# same bottom band in the right equipment column so the thigh cells never sit
++	# behind the equipment inspector.
++	var bag_reserve := maxf(0.0, bag_min.y - (Playfield.DOCK - 6.0))
++	var side_bottom := rail_top - bag_reserve
+ 	var has_item: bool = sheet.displayed_binding(sheet.selected) != null and not sheet.backdrop.is_visible_in_tree()
+ 	var actions_top := 98.0
+ 	var gear_height := 0.0
+ 	if has_item:
+ 		gear_height = minf(actions_top + operations.get_combined_minimum_size().y + 12.0, MaxGearHeight)
+-	var gear_top := rail_top - gear_height
++	var gear_top := side_bottom - gear_height
++	var swapped := DisplayOptions.swapped_ui and not Playfield.folded
++	var equip_host: Control = self if swapped else drawer
++	if anatomy.get_parent() != equip_host: anatomy.reparent(equip_host,false)
++	worn_grid.set_horizontal(swapped and not sheet.backdrop.is_visible_in_tree())
+ 	drawer.visible = not Playfield.folded or _open or (_slide != null and _slide.is_running())
+ 	anatomy.visible = drawer.visible
+ 	gear_surface.visible = has_item and drawer.visible
+@@ -882,7 +1111,8 @@ func _layout() -> void:
+ 		var bar_h := bead_view.BAR_HEIGHT if bead_view.visible else 0.0
+ 		var controls_h := flip_h + bar_h
+ 		var frame := Playfield.portrait_size(size, controls_h)
+-		_place(portrait, width-roundf(_reveal), (stats_height + rail_top - frame.y - controls_h) * 0.5, frame.x, frame.y)
++		frame.y = minf(frame.y,side_bottom-stats_height-controls_h)
++		_place(portrait, width-roundf(_reveal), (stats_height + side_bottom - frame.y - controls_h) * 0.5, frame.x, frame.y)
+ 		if opacity_rail.visible:
+ 			# Keep the touch targets inside the portrait without reducing the figure's height.
+ 			var length := minf(168.0, frame.y * 0.27)
+@@ -894,33 +1124,39 @@ func _layout() -> void:
+ 	else:
+ 		var preview: Vector2 = sheet.rope_home.custom_minimum_size
+ 		_place(portrait, 0, 40, preview.x, preview.y - flip_h - 40)
+-		_place(portrait_flip, 0, preview.y - flip_h, preview.x, flip_h)
++		if portrait_flip.visible:
++			_place(portrait_flip, 0, preview.y - flip_h, preview.x, flip_h)
++	if portrait_view and portrait_view.visible:
++		_layout_portrait_view()
+ 	portrait.figure.offset_bottom = -12
+ 	var body_height := gear_top - stats_height
+-	_place(anatomy, 0, 0, column_w, body_height)
+-	_place(anatomy_list, 10, 10, column_w-20, body_height-20)
++	if not swapped:
++		anatomy.scale = Vector2.ONE
++		_place(anatomy, 0, 0, column_w, body_height)
++		_place(anatomy_list, 10, 10, column_w-20, body_height-20)
+ 	_place(gear_surface, 0, gear_top-stats_height, column_w, gear_height)
+ 	_place(eq_heading, 10, 5, column_w-20, actions_top-12)
+ 	if has_item:
+ 		_place(side_scroll, 10, actions_top, column_w-20, gear_height-actions_top-8.0)
+ 	gear_surface.queue_redraw()
+-	# Keep the inventory usable even when every body slot and all pockets are active.
++	# Bottom band: poses, techniques and the bag stay put. The centre switches
++	# between the spell bar (folded) and the equipped-list block (unfolded).
+ 	var space := clampf((size.x - 1440.0) / 160.0, 0, 1)
+ 	var motion_w := maxf(poses.get_combined_minimum_size().x,roundf(lerpf(254,280,space)))
+ 	var gap := roundf(lerpf(8,14,space))
+ 	var magic_x := 12.0 + motion_w + gap
+ 	var tech_w := maxf(moves.get_combined_minimum_size().x,roundf(lerpf(144,172,space)))
+-	var bag_min: Vector2 = bag.get_combined_minimum_size()
+ 	# Fit just the command row when the selected UI scale leaves too little room.
+ 	var fixed_w := magic_x + tech_w + gap*2 + 12
+ 	var row_width := maxf(size.x, fixed_w + bag_min.x + spells.minimum_row_width(68))
+-	var fit := size.x / row_width
++	# Keep adjacent scaled rectangles on a common binary pixel grid.
++	var fit := floorf(size.x / row_width * 256.0) / 256.0
+ 	var room_for_bag: float = row_width - fixed_w - spells.minimum_row_width()
+ 	var bag_w := maxf(bag_min.x,minf(clampf(row_width * .36,520,612),room_for_bag))
+ 	var bag_x := row_width - bag_w - 12
+ 	var tech_x := bag_x - gap - tech_w
+ 	var available := tech_x - gap - magic_x
+-	var magic_size: Vector2 = spells.fit_row(available)
++	var magic_size: Vector2 = Vector2(available,SwappedEquipHeight) if swapped else spells.fit_row(available)
+ 	magic_x += floorf((available - magic_size.x) * .5)
+ 	for block: Control in [poses,moves,spell_dock,spells.actions,inventory_area,bag]:
+ 		block.scale = Vector2.ONE * fit
+@@ -930,7 +1166,15 @@ func _layout() -> void:
+ 	_place(moves,tech_x*fit,y,tech_w,Playfield.COMMAND_HEIGHT)
+ 	var magic_y := size.y - (magic_size.y + 6)*fit
+ 	_place(spell_dock,(magic_x-5)*fit,magic_y-6*fit,magic_size.x+10,magic_size.y+12)
+-	_place(spells.actions,magic_x*fit,magic_y,magic_size.x,magic_size.y)
++	if swapped:
++		anatomy.scale = Vector2.ONE * fit
++		_place(anatomy,magic_x*fit,magic_y,available,SwappedEquipHeight)
++		_place(anatomy_list,10,10,available-20,SwappedEquipHeight-20)
++		var grid: Vector2 = spells.fit_grid(Vector2(column_w-20,minf(535,body_height-12)))
++		spells.actions.scale = Vector2.ONE
++		_place(spells.actions,size.x-column_w+10,stats_height+(body_height-grid.y)*.5,grid.x,grid.y)
++	else:
++		_place(spells.actions,magic_x*fit,magic_y,magic_size.x,magic_size.y)
+ 	var bag_top := size.y - (6 + bag_min.y)*fit
+ 	_place(inventory_area,(bag_x-6)*fit,bag_top-6*fit,bag_w + 12,bag_min.y + 12)
+ 	_place(bag,bag_x*fit,bag_top,bag_w,bag_min.y)
+@@ -951,6 +1195,7 @@ func _move_sidebar(reveal: float) -> void:
+ 		portrait.position.x = x
+ 		portrait_flip.position.x = x
+ 		_place(auto_fold,x+2,tab.position.y,64,36)
++		_place(portrait_zoom,x+2,tab.position.y+40,68,34)
+ 	_layout_shortcuts(x)
+ 	bead_view.bounds = Rect2(6,top+6,x-12,spells.context.position.y-top-14)
+ 	bead_view.arrange()
+@@ -960,7 +1205,8 @@ func _move_sidebar(reveal: float) -> void:
+ func _layout_shortcuts(field_right: float) -> void:
+ 	var gap := 8.0
+ 	var fit := spell_dock.scale.x
+-	var left: float = spells.actions.position.x
++	var center: Control = anatomy if anatomy.get_parent() == self else spells.actions
++	var left: float = center.position.x
+ 	var right := field_right - 12.0
+ 	var bottom := minf(spell_dock.position.y,dock.position.y) - gap
+ 	var star: Button = hud.transformation_button
+@@ -979,7 +1225,7 @@ func _layout_shortcuts(field_right: float) -> void:
+ 	if has_item:
+ 		var span := (natural.x + pad*2) * fit
+ 		var start := left
+-		var edge: float = spells.actions.get_global_rect().end.x
++		var edge: float = center.get_global_rect().end.x
+ 		if has_star:
+ 			var after_star := left + star.size.x * fit + gap
+ 			if after_star + span <= right:
+@@ -1027,6 +1273,13 @@ func _sync_clock() -> void:
+ 	run_clock.text = "%02d:%02d:%02d" % [floori(seconds / 3600.0), floori(seconds / 60.0) % 60, seconds % 60]
+ 
+ func _process(_delta: float) -> void:
++	# The layout switch can be changed from the pause-menu settings; apply it
++	# immediately instead of waiting for the next scene.
++	var swapped: bool = DisplayOptions.swapped_ui
++	if swapped != _shown_swapped:
++		_shown_swapped = swapped
++		_actions_location()
++		_layout()
+ 	if hud.factory: _sync_clock()
+ 	endurance.recovery_lock = actor.stamina_lock_left / actor.HIT_LOCK_SECONDS
+ 	# A gain can cross the cap and reset synchronously. Sample the settled value and timers together.
+@@ -1060,5 +1313,3 @@ func _process(_delta: float) -> void:
+ 			observed_item = installed
+ 			last_tool_state = state
+ 			_refresh_actions()
+-
+-
+diff --git a/factory/display_options.gd b/factory/display_options.gd
+index 7e6d284..b222343 100644
+--- a/factory/display_options.gd
++++ b/factory/display_options.gd
+@@ -17,7 +17,7 @@ static var settings_path := "user://display.cfg":
+ 		scene_quality = _saved_quality()
+ 		ui_percent = _saved_percent()
+ 		hud_opacity = _saved_opacity()
+-		auto_fold = _saved_toggle("auto_fold",true)
++		auto_fold = _saved_auto_fold()
+ 		Skins.healthy = _saved_toggle("healthy",false)
+ 		health_skin = Skins.CASUAL
+ 		minimap_layout = _saved_minimap()
+@@ -25,6 +25,7 @@ static var settings_path := "user://display.cfg":
+ 		k9_enabled = _community("k9",1) == 1
+ 		shock_collar_enabled = _community("shock_collar",1) == 1
+ 		moonlight_enabled = _community("moonlight",1) == 1
++		swapped_ui = _saved_layout()
+ 
+ const BORDERLESS := Vector2i.ZERO
+ const EXCLUSIVE := Vector2i(-1, -1)
+@@ -37,7 +38,7 @@ const MAP_MAX := 2.0
+ static var ui_percent := _saved_percent()
+ # Percentages for the bottom command bar (x) and right sidebar (y).
+ static var hud_opacity := _saved_opacity()
+-static var auto_fold := _saved_toggle("auto_fold",true)
++static var auto_fold := _saved_auto_fold()
+ static var healthy: bool:
+ 	get: return Skins.healthy
+ static var health_skin := Skins.CASUAL
+@@ -164,6 +165,7 @@ static func _portrait_default() -> bool:
+ 
+ enum Quality { CLASSIC, BALANCED, HIGH }
+ static var scene_quality := _saved_quality()
++static var swapped_ui := _saved_layout()
+ static var imbalance_fx := _community("imbalance_fx",2)
+ static var moonlight_enabled := _community("moonlight",1) == 1
+ static var k9_enabled := _community("k9",1) == 1
+@@ -182,6 +184,21 @@ static func _saved_quality() -> int:
+ 	var value = cfg.get_value("map","lighting",preset)
+ 	return value if value is int and value in Quality.values() else preset
+ 
++static func _layout_default() -> bool:
++	# The swapped skill/equipment layout is aimed at touch screens; desktop
++	# starts on the original layout unless the player opts in.
++	return OS.has_feature("mobile")
++
++static func _saved_auto_fold() -> bool:
++	return _saved_toggle("auto_fold",true)
++
++static func _saved_layout() -> bool:
++	var fallback := _layout_default()
++	var cfg := ConfigFile.new()
++	if cfg.load(settings_path) != OK: return fallback
++	var value = cfg.get_value("ui", "swapped", fallback)
++	return value if value is bool else fallback
++
+ enum MarkerStyle { ORIGINAL, PR4, ARROW }
+ # Existing profiles store a bool. Named styles share the same key and pending writes.
+ const MARKER_VALUES := [true, "pr4", false]
+@@ -242,6 +259,8 @@ static func store_option(section: String, key: String, value: Variant) -> bool:
+ 		shock_collar_enabled = value == 1
+ 	elif section == "community" and key == "moonlight":
+ 		moonlight_enabled = value == 1
++	elif section == "ui" and key == "swapped":
++		swapped_ui = value == true
+ 	elif section == "portrait" and key == "suit_black":
+ 		suit_black = value
+ 	elif section == "portrait" and key == "iron_skin":
+diff --git a/factory/escape_report.gd b/factory/escape_report.gd
+index eed0652..93fac4d 100644
+--- a/factory/escape_report.gd
++++ b/factory/escape_report.gd
+@@ -552,7 +552,9 @@ func _draw_reward() -> void:
+ 	if preview: _text(693,164,"调试预览 · 不保存",17,Style.Quiet,243)
+ 	elif level > old and saved: _text(734,164,tr("天赋点 +%d") % (level-old),22,Style.Mint,202)
+ 	elif Progress.Session.current:
+-		_text(693,164,Progress.active_name(),17,Style.Quiet,243)
++		var owner := Progress.active_name()
++		if progress.slot != 0: owner += " · " + tr(Progress.slot_name(progress.slot)) + "独立进度"
++		_text(693,164,owner,15,Style.Quiet,243)
+ 	elif progress.slot != 0:
+ 		var profile_label: String = tr("预设局 · 独立进度") if progress.slot == 1 else tr("槽位 %d · 独立进度") % progress.slot
+ 		_text(693,164,profile_label,17,Style.Quiet,243)
+diff --git a/factory/factory.gd b/factory/factory.gd
+index f143107..bc3171b 100644
+--- a/factory/factory.gd
++++ b/factory/factory.gd
+@@ -104,6 +104,19 @@ var _tap_screen := Vector2.ZERO
+ var _tap_time := 0.0
+ var _camera_follow_started := false
+ var _shot_kick: Tween
++var _shot_face_target: AimTarget
++const LINE_AIM_RADIUS := 4.0
++
++class AimTarget:
++	# A locked target is the world point the body turns to face. `unit` keeps a
++	# patrol re-validated; `line` keeps a tripwire/infrared device re-validated.
++	var point: Vector2
++	var unit
++	var line
++	func _init(at: Vector2, unit_target = null, line_target = null) -> void:
++		point = at
++		unit = unit_target
++		line = line_target
+ const PickTrial = preload("res://factory/lockpick_trial.gd")
+ var door_names: Dictionary
+ var cell_bounds := Rect2(FloorPlan.START_CELL.position * FloorPlan.CELL, FloorPlan.START_CELL.size * FloorPlan.CELL)
+@@ -203,7 +216,17 @@ func _selected_bolt_target() -> Patrol:
+ func _launch_bolt(direction: Vector2, subject: Node2D, charge: float, damage: int) -> void:
+ 	var bolt := MagicBolt.new()
+ 	bolt.direction = direction
+-	if player.body.blindfold_level == 0 and player.bolt_aim.is_zero_approx():
++	# Auto-aim only turns the character toward the nearest visible target; the
++	# bolt itself flies straight along the resulting facing (no homing target).
++	var auto_target:= _nearest_aim_target(player.marker.global_position, MagicBolt.MAX_TRAVEL)
++	var auto_aimed:= auto_target != null and not player.marker.global_position.is_equal_approx(auto_target.point)
++	if auto_aimed:
++		_face_aim_point(auto_target.point)
++		direction = player.marker.global_position.direction_to(auto_target.point)
++		bolt.direction = direction
++		bolt.target = null
++		_shot_face_target = auto_target
++	elif player.body.blindfold_level == 0 and player.bolt_aim.is_zero_approx():
+ 		# Resolve the current selection on release, including casts from the HUD.
+ 		bolt.target = _selected_bolt_target()
+ 		if not bolt.target and subject is Patrol and subject.health > 0 and not subject.is_queued_for_deletion():
+@@ -213,7 +236,7 @@ func _launch_bolt(direction: Vector2, subject: Node2D, charge: float, damage: in
+ 	add_child(bolt)
+ 	var tip := Actor.Footprint.arrow_base(Actor.BODY_PROPORTIONS[player.posture]) + Actor.Footprint.ARROW_SHAPE[0]
+ 	var muzzle := player.marker.to_global(tip)
+-	if not player.bolt_aim.is_zero_approx():
++	if auto_aimed or not player.bolt_aim.is_zero_approx():
+ 		muzzle = player.marker.global_position + direction*tip.length()
+ 	if player.capture_arm:
+ 		bolt.target = null
+@@ -226,19 +249,110 @@ func _patrol_changed(unit: Patrol) -> void:
+ 	if perception.selected >= 0 and perception.indices.get(unit,-1) == perception.selected:
+ 		perception.survey_changed.emit()
+ 
++# Auto-aim locks the nearest visible target. Tripwires and infrared beams are
++# Device data, not scene nodes, and a magic bolt only damages them at either
++# endpoint (line_traps.bolt_hit uses a 4 px endpoint radius), so their endpoints
++# join patrols as candidates instead of aiming at the strip body.
++func _nearest_aim_target(origin: Vector2, reach: float) -> AimTarget:
++	if player.body.blindfold_level > 0 or player.capture_arm != null:
++		return null
++	var best: AimTarget
++	var best_entry: float = reach
++	for node in get_tree().get_nodes_in_group(&"melee_targets"):
++		var unit:= node as Patrol
++		if unit == null or unit.is_queued_for_deletion() or unit.health <= 0 or not unit.visible:
++			continue
++		var offset:= unit.global_position - origin
++		var entry:= maxf(0.0, offset.length() - unit.hull_radius)
++		if entry > best_entry:
++			continue
++		if not $Sight.can_see(unit.global_position, false, true):
++			continue
++		best = AimTarget.new(unit.global_position, unit)
++		best_entry = entry
++	if lines != null:
++		for device in lines.devices:
++			# Spent devices are destroyed for the rest of the run; a tripwire
++			# waiting to re-arm is spent as well and must not attract the lock.
++			if device.spent or device.cooldown > 0.0:
++				continue
++			for at in [device.strip.position, device.strip.end]:
++				var entry:= maxf(0.0, origin.distance_to(at) - LINE_AIM_RADIUS)
++				if entry > best_entry:
++					continue
++				if not $Sight.can_see(at, false, true):
++					continue
++				best = AimTarget.new(at, null, device)
++				best_entry = entry
++	return best
++
++func _face_aim_point(point: Vector2) -> bool:
++	var marker: Actor.Footprint = player.marker
++	var offset: Vector2 = point - marker.global_position
++	if offset.length_squared() < 0.0001:
++		return false
++	var heading: float = Vector2.UP.angle_to(offset) - player.global_rotation
++	var world_heading: float = player.global_rotation + heading
++	# Use the same collision/support checks as the normal movement turn so the
++	# body never rotates through walls, seats, or a bed.
++	var at: Vector2 = marker.turn_center(player.posture, world_heading, not player.zipper_hook)
++	if at == Vector2.INF or not player.support_allows_pose(at, world_heading, player.posture):
++		return false
++	player.global_position = at
++	marker.rotation = heading
++	marker.force_update_transform()
++	return true
++
++func _aim_target_alive(target: AimTarget) -> bool:
++	if target.unit != null:
++		return is_instance_valid(target.unit) and not target.unit.is_queued_for_deletion() and target.unit.health > 0 and target.unit.visible
++	return lines != null and is_instance_valid(target.line) and not target.line.spent and target.line.cooldown <= 0.0 and lines.devices.has(target.line)
++
++func _advance_auto_face() -> void:
++	var pending:= _shot_face_target
++	_shot_face_target = null
++	if player.casting == Actor.BOLT and not player.locked and not player.restraint_controls:
++		var target:= _nearest_aim_target(player.marker.global_position, MagicBolt.MAX_TRAVEL)
++		if target != null:
++			_face_aim_point(target.point)
++			return
++	# Re-apply after the player's own movement turn in the same physics tick so
++	# the gun shot's facing remains visible on the rendered frame.
++	if pending != null and _aim_target_alive(pending):
++		_face_aim_point(pending.point)
++
+ func firearm_direction(origin: Vector2, facing: Vector2) -> Vector2:
++	var rank := player.techniques.gun_rank
++	if rank > 0:
++		var target := _nearest_aim_target(origin, Actor.Techniques.Firearm.RANGE[rank])
++		if target and not origin.is_equal_approx(target.point):
++			return _aimed_shot(origin, target)
+ 	var unit = perception.enemy_at(perception.selected)
+-	if unit and not player.body.blindfold_level and $Sight.can_see(unit.global_position,false,true) and not origin.is_equal_approx(unit.global_position):
++	if unit and not player.capture_arm and not player.body.blindfold_level and $Sight.can_see(unit.global_position,false,true) and not origin.is_equal_approx(unit.global_position):
+ 		facing = origin.direction_to(unit.global_position)
+ 	return facing.rotated(player.techniques.firearm_deviation())
+ 
++func _aimed_shot(origin: Vector2, target: AimTarget) -> Vector2:
++	var moves := player.techniques
++	var direction := origin.direction_to(target.point)
++	if moves.gun_rank == moves.Firearm.RIFLE:
++		return direction.rotated(deg_to_rad(moves.Firearm.SPRAY[moves.burst_index]))
++	return direction.rotated(moves.firearm_deviation())
++
+ func _melee_strike(move: Actor.Techniques.Move, direction: Vector2, reach: float, heights: int, damage: int) -> void:
+ 	var origin := player.marker.global_position
+ 	var moves := player.techniques
+ 	if move == Actor.Techniques.Move.PUNCH and moves.gun_rank:
+ 		var shot := MagicBolt.new()
+ 		shot.gun_rank = moves.gun_rank
+-		shot.direction = firearm_direction(origin,direction)
++		var target := _nearest_aim_target(origin, moves.Firearm.RANGE[moves.gun_rank])
++		if target and not origin.is_equal_approx(target.point):
++			_face_aim_point(target.point)
++			origin = player.marker.global_position
++			shot.direction = _aimed_shot(origin, target)
++			_shot_face_target = target
++		else:
++			shot.direction = firearm_direction(origin,direction)
+ 		shot.damage = damage
+ 		moves.swing_angle = Vector2.UP.angle_to(shot.direction)
+ 		if _camera_follow_started:
+@@ -1368,6 +1482,7 @@ func _begin_steering(event: InputEvent) -> void:
+ 		player.pointer_steering = true
+ 
+ func _physics_process(delta: float) -> void:
++	_advance_auto_face()
+ 	run_seconds += delta
+ 	_update_area_preview()
+ 	exit_gate.advance(delta, player)
+diff --git a/factory/foot_placement.gd b/factory/foot_placement.gd
+index 54c4fda..487a8cc 100644
+--- a/factory/foot_placement.gd
++++ b/factory/foot_placement.gd
+@@ -23,7 +23,7 @@ func present(item, player) -> void:
+ 		_icon = Sprite2D.new()
+ 		add_child(_icon)
+ 	_player = player
+-	motion.show_equipment(player.body)
++	motion.show_equipment(player.view_body())
+ 	motion.seek(0.0)
+ 	_icon.texture = item.icon
+ 	_elapsed = 0.0
+diff --git a/factory/gate_rules.gd b/factory/gate_rules.gd
+index a8bc113..8ba2743 100644
+--- a/factory/gate_rules.gd
++++ b/factory/gate_rules.gd
+@@ -122,8 +122,11 @@ func status(rule: int, p: Actor, encounter, code: StringName, crossing := false,
+ 	var ok := false
+ 	match rule:
+ 		Rule.WRISTS: ok = body.covered_by_suit(&"wrist") or body.is_worn(&"wrist") or body.is_worn(body.Upper.WRIST_SLOT) or body.jacket_wrist() or body.is_worn(&"armbinder")
+-		Rule.FREE_HANDS: ok = not body.hands_bound and body.hand_capacity == 2
+-		Rule.FREE_FEET: ok = not body.feet_bound and not body.ankles_together and not Actor.Body.K9.no_feet(body)
++		# Appearance-layer K9 follows the K9 gate rules too (its front paw still
++		# counts as bound hands, its hind paw still forbids free feet); only the
++		# item-use contact and the crawl speed are exempted in player.gd.
++		Rule.FREE_HANDS: ok = not body.hands_bound and body.hand_capacity == 2 and not p.k9_appearance_front()
++		Rule.FREE_FEET: ok = not body.feet_bound and not body.ankles_together and not p.k9_no_feet()
+ 		Rule.NO_CUFFS: ok = not _metal_cuffs(body)
+ 		Rule.LEGS: ok = _legs(body)
+ 		Rule.ANKLES: ok = body.covered_by_suit(&"ankle") or body.is_worn(&"ankle")
+diff --git a/factory/hook_trial.gd b/factory/hook_trial.gd
+index 9189b87..5268a54 100644
+--- a/factory/hook_trial.gd
++++ b/factory/hook_trial.gd
+@@ -140,6 +140,7 @@ func begin(player, source) -> bool:
+ 	actor.external_qte_release = _release_controls
+ 	actor.actions_interrupted.connect(_close)
+ 	actor.body.equipment_changed.connect(_refresh_portrait)
++	if actor.cosmetic_body: actor.cosmetic_body.equipment_changed.connect(_refresh_portrait)
+ 	return true
+ 
+ func _place_entry(offset: Vector2, inward: Vector2) -> void:
+@@ -162,14 +163,15 @@ func _refresh_portrait() -> void:
+ 	if strand:
+ 		if not actor.body.beads_accessible(): _close()
+ 		return
++	var view = actor.view_body()
+ 	if feet:
+-		feet.show_equipment(actor.body)
++		feet.show_equipment(view)
+ 	elif portrait:
+ 		var rope: Portrait.UpperRope
+ 		if back and reference_slot in Hook.Binding.ARM_HOOKS and not actor.body.upper_rope:
+ 			rope = Portrait.UpperRope.new(0, Portrait.UpperRope.Back.STRAIGHT, reference_item.level, false, false, false)
+-		portrait.show_equipment(actor.body, rope)
+-		portrait.show_facing(actor.body, reference_slot, Portrait.Facing.BACK if back else Portrait.Facing.FRONT)
++		portrait.show_equipment(view, rope)
++		portrait.show_facing(view, reference_slot, Portrait.Facing.BACK if back else Portrait.Facing.FRONT)
+ 	var motion: Motion = feet if feet else (portrait.armbinder_motion if portrait else null)
+ 	var local := Transform2D.IDENTITY
+ 	var prayer := portrait != null and portrait.prayer_back != null and portrait.prayer_back.visible
+diff --git a/factory/inventory_bar.gd b/factory/inventory_bar.gd
+index f64726f..b7ace02 100644
+--- a/factory/inventory_bar.gd
++++ b/factory/inventory_bar.gd
+@@ -37,6 +37,7 @@ var _discard_direction := Vector2.ZERO
+ var equip := Button.new()
+ var storage := HBoxContainer.new()
+ var storage_grid := VBoxContainer.new()
++var upper_pocket_row := HBoxContainer.new()
+ var pocket_row := HBoxContainer.new()
+ var thigh_row := HBoxContainer.new()
+ var storage_key := Control.new()
+@@ -191,6 +192,10 @@ func _ready() -> void:
+ 	row.add_child(manipulate)
+ 	manipulate.visible = survey != null
+ 	shortcut.custom_minimum_size.x = 46
++	# The thigh storage row grows the bar upward; keep the hand row anchored to
++	# the bottom at its normal 106px height instead of stretching with it.
++	manipulate.size_flags_vertical = Control.SIZE_SHRINK_END
++	shortcut.size_flags_vertical = Control.SIZE_SHRINK_END
+ 	for state in ["normal","hover","pressed","hover_pressed","disabled"]:
+ 		shortcut.get_theme_stylebox(state).content_margin_top = 48
+ 	shortcut.accessibility_name = "切换道具栏"
+@@ -205,6 +210,7 @@ func _ready() -> void:
+ 		button.toggle_mode = true
+ 		button.focus_mode = Control.FOCUS_NONE
+ 		button.custom_minimum_size = Vector2(64, Face.CommandHeight)
++		button.size_flags_vertical = Control.SIZE_SHRINK_END
+ 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+ 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+ 		button.add_theme_stylebox_override("normal",SlotPlate.new())
+@@ -235,7 +241,13 @@ func _ready() -> void:
+ 	storage_key.draw.connect(_draw_storage_key)
+ 	storage.add_child(storage_key)
+ 	storage_grid.add_theme_constant_override("separation", StorageGap)
+-	for line in [pocket_row, thigh_row]:
++	storage_grid.size_flags_vertical = Control.SIZE_SHRINK_END
++	# Thigh storage is a two-cell strip above the right half of the 8 pockets.
++	# Listing it first means the bar grows upward while the 8 pockets keep the
++	# same positions; its right alignment puts the two cells in the top-right
++	# corner directly above pocket columns 3 and 4.
++	thigh_row.alignment = BoxContainer.ALIGNMENT_END
++	for line in [thigh_row, upper_pocket_row, pocket_row]:
+ 		line.size_flags_vertical = Control.SIZE_EXPAND_FILL
+ 		line.add_theme_constant_override("separation", StorageGap)
+ 		storage_grid.add_child(line)
+@@ -255,7 +267,7 @@ func _ready() -> void:
+ 			pocket.pressed.connect(_thigh_pressed.bind(slot))
+ 		else:
+ 			pocket.pressed.connect(_pocket_pressed.bind(slot))
+-		var line := thigh_row if Inventory.is_thigh(slot) else pocket_row
++		var line := thigh_row if Inventory.is_thigh(slot) else (upper_pocket_row if slot >= Inventory.POCKET_TOP_START else pocket_row)
+ 		line.add_child(pocket)
+ 		pocket.set_drag_forwarding(_begin_drag.bind(pocket, slot), Callable(), Callable())
+ 		pocket.gui_input.connect(_slot_input.bind(slot))
+@@ -493,10 +505,15 @@ func _draw_storage_key() -> void:
+ 	var magic := buttons[Inventory.Slot.size()].visible
+ 	var thigh := buttons[Inventory.THIGH_START].visible
+ 	var both := magic and thigh
+-	var h := (storage_key.size.y-StorageGap)*.5 if both else storage_key.size.y
++	var thigh_h: float = thigh_row.size.y if thigh else 0.0
++	var magic_h: float = (upper_pocket_row.size.y + StorageGap + pocket_row.size.y) if magic else 0.0
++	var total_h: float = thigh_h + (StorageGap if both else 0.0) + magic_h
++	# Keep the key strip bottom-aligned even when only thigh storage is visible.
++	var base_y: float = maxf(0.0, storage_key.size.y - total_h)
+ 	for leg in [false,true]:
+ 		if not (thigh if leg else magic): continue
+-		var top := h + StorageGap if leg and both else 0.0
++		var h: float = thigh_h if leg else magic_h
++		var top: float = base_y if leg else base_y + (thigh_h + StorageGap if both else 0.0)
+ 		var mid := Vector2(storage_key.size.x*.5,roundf(top+h*.5))
+ 		var color := Style.Gold if leg else Face.Night.Violet
+ 		storage_key.draw_rect(Rect2(0,top,storage_key.size.x,h),Color(color,.10))
+@@ -625,7 +642,11 @@ func _refresh() -> void:
+ 			icon.offset_bottom = 57
+ 	item_row.queue_redraw()
+ 	var thigh := player.body.thigh_storage_site() != &""
++	var pockets_open: bool = player.magic_proficiency >= 5
++	upper_pocket_row.visible = pockets_open
++	pocket_row.visible = pockets_open
+ 	thigh_row.visible = thigh
++	storage.visible = pockets_open or thigh
+ 	var labels := PackedStringArray([tr("空间背包 · 存取 %d 魔力") % Actor.POCKET_COST])
+ 	if thigh: labels.append(tr("大腿根" if player.body.arm_grade <= 1 else "大腿根 · 双手受限"))
+ 	storage_key.tooltip_text = "\n".join(labels)
+@@ -642,7 +663,7 @@ func _refresh() -> void:
+ 		var plate: StyleBox = quality_plates[face.rarity] if face else empty_plates[i-Inventory.Slot.size()]
+ 		if buttons[i].get_theme_stylebox("normal") != plate:
+ 			buttons[i].add_theme_stylebox_override("normal",plate)
+-		buttons[i].visible = thigh if Inventory.is_thigh(i) else i < Inventory.Slot.size() + inventory.pockets.size()
++		buttons[i].visible = thigh if Inventory.is_thigh(i) else pockets_open
+ 		buttons[i].mouse_default_cursor_shape = Control.CURSOR_DRAG if item else Control.CURSOR_ARROW
+ 		buttons[i].queue_redraw()
+ 		var summary := item.stack_summary() if item else ""
+diff --git a/factory/magic_hud.gd b/factory/magic_hud.gd
+index 86b6679..973abeb 100644
+--- a/factory/magic_hud.gd
++++ b/factory/magic_hud.gd
+@@ -10,7 +10,6 @@ const Preview := preload("res://factory/action_preview.gd")
+ const SpellSlot := preload("res://factory/spell_slot.gd")
+ const Session := preload("res://player/save_session.gd")
+ var session: Session = Session.current
+-const ORDER_PATH := "user://spell_bar.cfg"
+ const CARD_WIDTH := 230.0
+ @onready var actor: Actor = $"../../../Player"
+ @onready var encounter = get_node_or_null("../../../PatrolEncounter")
+@@ -54,39 +53,109 @@ var picture := TextureRect.new()
+ var facility_preview := preload("res://factory/facility_preview.gd").new()
+ var contents_icon := FacilityHUD.content_icon()
+ 
+-var actions := GridContainer.new()
++var actions := Control.new()
+ var context := Label.new()
+ var _pointed: Spell
+ var _shown: Spell
+ var _tile := Vector2.ZERO
++var _columns := 0
++var _rows := 1
++var _span_last := false
++var _h_gap := 4.0
++var _scaled := false
+ const RowHeight := 132.0
+ const DoubleHeight := 176.0
+ const RowGap := 4
+ const SingleWidth := 70.0
+ const SmallWidth := 50.0
++const SingleColumnLimit := 5
++const SingleTileMax := 176.0
+ 
+ func needs_two_rows() -> bool:
+ 	return buttons.size() > 6
+ 
++func _row_gap() -> float:
++	return 2.0 if buttons.size() >= 9 else 4.0
++
+ func minimum_row_width(tile_width := SingleWidth) -> float:
+ 	var columns := ceili(buttons.size() * 0.5)
+-	return maxf(320, columns * tile_width + (columns - 1) * actions.get_theme_constant("h_separation"))
++	return maxf(320, columns * tile_width + (columns - 1) * _row_gap())
+ 
+-# Keep the buttons in input order. Changing columns preserves drag handles, focus and charges.
++# Keep the buttons in input order. Changing the arrangement preserves drag handles, focus and charges.
+ func fit_row(available: float) -> Vector2:
+-	var gap := actions.get_theme_constant("h_separation")
++	var gap := _row_gap()
+ 	var count := buttons.size()
+ 	var split := needs_two_rows() or available < count * SingleWidth + gap * (count - 1)
+ 	var columns := ceili(count * 0.5) if split else count
+ 	var width := clampf(floorf((available - gap * (columns - 1)) / columns), SmallWidth, 184)
+ 	var tile := Vector2(width, (DoubleHeight - RowGap) * 0.5 if split else RowHeight)
+-	if tile != _tile:
+-		_tile = tile
+-		actions.columns = columns
+-		for spell: Spell in buttons:
+-			buttons[spell].fit_tile(tile, split)
++	_fit_buttons(tile, columns, 2 if split else 1, false, split, gap, false)
+ 	return Vector2(columns * width + (columns - 1) * gap, DoubleHeight if split else RowHeight)
+ 
++# Right-hand column: a single vertical column while the loadout is small (the
++# block is centred and may leave room), then at most two columns that fill the
++# area. An odd count lets the last skill span both columns of the bottom row.
++func fit_grid(available: Vector2) -> Vector2:
++	var count := maxi(1, buttons.size())
++	var gap := float(RowGap)
++	var columns := 1
++	var rows := count
++	var tile := Vector2.ZERO
++	var span_last := false
++	if count > SingleColumnLimit:
++		columns = 2
++		rows = ceili(count * 0.5)
++		span_last = count % 2 == 1
++		tile.x = maxf(SmallWidth, floorf((available.x - gap) * 0.5))
++		tile.y = maxf(SmallWidth, floorf((available.y - gap * (rows - 1)) / rows))
++	else:
++		tile.x = available.x
++		tile.y = minf(SingleTileMax, floorf((available.y - gap * (rows - 1)) / rows))
++	var split := tile.y < CommandFace.CommandHeight
++	_fit_buttons(tile, columns, rows, span_last, split, gap, true)
++	var width: float = available.x if columns == 1 or span_last else columns * tile.x + (columns - 1) * gap
++	return Vector2(width, rows * tile.y + (rows - 1) * gap)
++
++func _fit_buttons(tile: Vector2, columns: int, rows: int, span_last: bool, split: bool, gap: float, scaled: bool) -> void:
++	var refit := tile != _tile or columns != _columns or rows != _rows or span_last != _span_last or scaled != _scaled
++	_tile = tile
++	_columns = columns
++	_rows = rows
++	_span_last = span_last
++	_h_gap = gap
++	_scaled = scaled
++	if refit:
++		for spell: Spell in buttons:
++			if scaled:
++				buttons[spell].fit_grid_tile(tile, split)
++			else:
++				buttons[spell].fit_tile(tile, split)
++	_arrange()
++
++# Positions the buttons by their order in the bar (drag swaps keep working).
++# The last skill of an odd two-column block spans the full bottom row.
++func _arrange() -> void:
++	if _tile == Vector2.ZERO or _columns < 1 or _rows < 1:
++		return
++	var children := actions.get_children()
++	var index := 0
++	for row in _rows:
++		var y := row * (_tile.y + RowGap)
++		if _span_last and row == _rows - 1:
++			if index < children.size():
++				var span: Control = children[index]
++				span.position = Vector2(0.0, y)
++				span.size = Vector2(_columns * _tile.x + _h_gap * (_columns - 1), _tile.y)
++				index += 1
++			continue
++		for column in _columns:
++			if index >= children.size():
++				break
++			var cell: Control = children[index]
++			cell.position = Vector2(column * (_tile.x + _h_gap), y)
++			cell.size = _tile
++			index += 1
++
+ func _add_spell(spell: Spell, button: SpellSlot) -> void:
+ 	actions.add_child(button)
+ 	button.swap_requested.connect(_swap_slots)
+@@ -117,7 +186,6 @@ func _ready() -> void:
+ 	add_child(cut_anchor)
+ 	add_child(actions)
+ 	context.draw.connect(_draw_context)
+-	actions.add_theme_constant_override("v_separation", RowGap)
+ 	_add_spell(Actor.PERCEPTION, cast)
+ 	_add_spell(Actor.BOLT, bolt)
+ 	_add_spell(actor.unlock_spell(), unlock)
+@@ -134,7 +202,6 @@ func _ready() -> void:
+ 	bolt.charge_aimed.connect(actor.aim_touch_bolt)
+ 	bolt.charge_canceled.connect(actor.cancel_touch_bolt)
+ 	unlock.pressed.connect(_unlock)
+-	actions.add_theme_constant_override("h_separation", 2 if buttons.size() >= 9 else 4)
+ 	if survey: survey.factory.spell_aim_changed.connect(func(previous, current):
+ 		if previous:
+ 			buttons[previous].aiming = false
+@@ -227,12 +294,7 @@ func _restore_order() -> void:
+ 	ids.sort()
+ 	order_profile = ",".join(ids)
+ 	var config := ConfigFile.new()
+-	if session and session.files.has("bar"):
+-		session.read(config,"bar")
+-	else:
+-		var status := config.load(ORDER_PATH)
+-		if status not in [OK,ERR_FILE_NOT_FOUND]: return
+-		if session: session.store("bar",config)
++	if SpellSlot.read_order(session,config) not in [OK,ERR_FILE_NOT_FOUND]: return
+ 	var saved: Variant = config.get_value("slots", order_profile, PackedStringArray())
+ 	if not saved is PackedStringArray or saved.size() != ids.size():
+ 		return
+@@ -248,18 +310,12 @@ func _swap_slots(source: Button, destination: Button) -> void:
+ 	actions.move_child(source, destination.get_index())
+ 	actions.move_child(destination, previous)
+ 	_number_slots()
++	_arrange()
+ 	var order := PackedStringArray()
+ 	order.resize(buttons.size())
+ 	for spell: Spell in buttons:
+ 		order[buttons[spell].get_index()] = spell.id
+-	var config := ConfigFile.new()
+-	var result := session.read(config,"bar") if session else config.load(ORDER_PATH)
+-	if result != OK and result != ERR_FILE_NOT_FOUND:
+-		push_warning("Could not read spell bar preferences.")
+-		return
+-	config.set_value("slots", order_profile, order)
+-	var saved := session.store("bar",config) if session else config.save(ORDER_PATH) == OK
+-	if not saved:
++	if not SpellSlot.save_order(session, order_profile, order):
+ 		push_warning("Could not save spell bar preferences.")
+ 
+ static func _slot_key_label(index: int) -> String:
+diff --git a/factory/pause_menu.gd b/factory/pause_menu.gd
+index 468c1b4..6e49492 100644
+--- a/factory/pause_menu.gd
++++ b/factory/pause_menu.gd
+@@ -8,7 +8,6 @@ const Night := preload("res://factory/night_ui.gd")
+ const Style := preload("res://factory/interface_finish.gd")
+ const Device := preload("res://factory/input_device.gd")
+ const AudioMenu := preload("res://factory/audio_menu.gd")
+-const DeviceMenu := preload("res://factory/device/device_menu.gd")
+ const SaveMenu := preload("res://factory/save_menu.gd")
+ const Binding := preload("res://player/restraint.gd")
+ const RopePage := preload("res://factory/upper_rope_console.gd")
+@@ -33,6 +32,7 @@ var term_button := Button.new()
+ var save_button := Button.new()
+ var load_button := Button.new()
+ var open_console: Button
++var moonlight_button: Button
+ var abandon := Button.new()
+ var confirmation := HBoxContainer.new()
+ var cancel_abandon := Button.new()
+@@ -53,6 +53,7 @@ var egg_buttons: Dictionary[StringName, Button] = {}
+ var prior_focus: Control
+ var paused_trial: Control
+ var prior_pause := false
++var _moonlight_resume_pause := false
+ 
+ func _ready() -> void:
+ 	process_mode = Node.PROCESS_MODE_ALWAYS
+@@ -123,10 +124,6 @@ func _ready() -> void:
+ 	if hud.factory and (Terms.active or hud.factory.initial_alert): _add_action(commands,term_button,"",_show_terms)
+ 	else: term_button.free()
+ 	catalog.draw.connect(func(): Style.draw_book(catalog, Vector2(23, catalog.size.y * .5)))
+-	var pairing := Button.new()
+-	pairing.name = "DevicePair"
+-	_add_action(home, pairing, "郊狼", _open_pairing.bind(pairing))
+-	DeviceMenu.bind_entry(pairing)
+ 	var audio := Button.new()
+ 	audio.name = "Audio"
+ 	_add_action(home, audio, "设置", _open_audio.bind(audio))
+@@ -147,12 +144,23 @@ func _ready() -> void:
+ 	switch.wears_hat = hud.player.build.progress.wears_santa_hat
+ 	home.add_child(switch)
+ 	switch.overhead.custom_minimum_size.y = 56
+-	home.add_child(switch.overhead)
+ 	switch.overhead.toggled.connect(hud.player.marker.queue_redraw.unbind(1))
+ 	for setting in [switch,language,resolution]:
+ 		setting.custom_minimum_size.y = 56
+ 		Night.action(setting)
+ 	switch.changed.connect(func(enabled: bool): hud.player.marker.use_pixels(enabled))
++	# Our Moonlight entry sits exactly under the 「初版小人」 selector, matching
++	# the reference pause menu layout. It replaces the old floating HUD button.
++	moonlight_button = Button.new()
++	moonlight_button.name = "MoonlightWorkshop"
++	_add_action(home, moonlight_button, "✦ 月光工坊（F8）", _open_moonlight)
++	moonlight_button.custom_minimum_size.y = 48
++	moonlight_button.add_theme_font_size_override("font_size", 20)
++	moonlight_button.tooltip_text = "打开月光工坊：修改器 + 拘束工坊（触屏点这里；键盘 F8）"
++	_style_moonlight_entry(moonlight_button)
++	home.add_child(switch.overhead)
++	moonlight_button.visible = hud.factory != null
++	_bind_moonlight.call_deferred()
+ 	column.add_child(confirmation)
+ 	confirmation.hide()
+ 	var consequence := Style.label("本局不结算",18,Night.Gold)
+@@ -195,6 +203,62 @@ func _add_action(parent: Container, button: Button, caption: String, action: Cal
+ 	Device.bind_menu_accept(button)
+ 	parent.add_child(button)
+ 
++func _style_moonlight_entry(button: Button) -> void:
++	var states := [
++		[Color("#221c3a"), Color("#dab66c")],
++		[Color("#33274f"), Color("#ffe2a2")],
++		[Color("#3e2d58"), Color("#ffd98c")],
++		[Color("#1b1830"), Color("#5d526f")],
++	]
++	var names := ["normal", "hover", "pressed", "disabled"]
++	for i in states.size():
++		button.add_theme_stylebox_override(names[i], Style.box(states[i][0], states[i][1], 9, 4, 8))
++	var focus := Style.box(Color.TRANSPARENT, Style.Gold, 0, 0, 9)
++	focus.draw_center = false
++	focus.set_expand_margin_all(3)
++	button.add_theme_stylebox_override("focus", focus)
++	for key in ["font_color", "font_focus_color", "font_hover_color", "font_pressed_color"]:
++		button.add_theme_color_override(key, Color("#ffd98e"))
++	button.add_theme_color_override("font_disabled_color", Style.Quiet)
++	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
++
++func _bind_moonlight() -> void:
++	if hud.player == null:
++		return
++	var cu = hud.player.cosmetic_ui
++	if cu != null and is_instance_valid(cu.ui) and not cu.ui.visibility_changed.is_connected(_on_moonlight_visibility):
++		cu.ui.visibility_changed.connect(_on_moonlight_visibility)
++
++func _open_moonlight() -> void:
++	if hud.player == null:
++		return
++	var cu = hud.player.cosmetic_ui
++	if cu == null or cu.ui == null or not is_instance_valid(cu.ui):
++		return
++	if not cu.ui.visible:
++		cu.toggle()
++
++func _on_moonlight_visibility() -> void:
++	if hud.player == null:
++		return
++	var cu = hud.player.cosmetic_ui
++	if cu == null or cu.ui == null or not is_instance_valid(cu.ui):
++		return
++	if cu.ui.visible:
++		# The Moonlight overlay is full-screen and modal. Hide the pause menu
++		# underneath so focus and the entry button tooltip do not linger above it.
++		if visible:
++			_moonlight_resume_pause = true
++			hide()
++		return
++	if _moonlight_resume_pause:
++		_moonlight_resume_pause = false
++		show()
++		_home()
++		Style.reveal(panel)
++		if resume != null and is_instance_valid(resume):
++			resume.grab_focus()
++
+ func _mount_console(column: VBoxContainer, header: HBoxContainer) -> void:
+ 	console = TabContainer.new()
+ 	practice = Button.new()
+@@ -558,18 +622,13 @@ func _open_guide() -> void:
+ 	panel.hide()
+ 	add_child(guide)
+ 
+-func _open_pairing(origin: Button) -> void:
+-	panel.hide()
+-	var menu := DeviceMenu.new()
+-	menu.closed.connect(_restore_panel.bind(origin))
+-	add_child(menu)
+-
+ func _open_audio(origin: Button) -> void:
+ 	panel.hide()
+ 	var menu := AudioMenu.new()
+ 	if hud.factory and hud.factory.has_method("apply_lighting"):
+ 		menu.lighting_changed.connect(Callable(hud.factory,"apply_lighting"))
+ 	if hud.factory: menu.interface_changed.connect(hud.factory.apply_interface)
++	menu.layout_changed.connect(hud.console._layout)
+ 	menu.opacity_changed.connect(hud.console.apply_opacity)
+ 	if hud.factory:
+ 		# The room's regular visibility update is paused during live preview.
+@@ -700,6 +759,13 @@ func _open(trial: Control) -> bool:
+ 
+ func _input(event: InputEvent) -> void:
+ 	if not hud.is_visible_in_tree(): return
++	if hud.console.portrait_view and hud.console.portrait_view.visible: return
++	# While the Moonlight panel is open above (or while this menu is hidden
++	# beneath it), only its own input handler may act on Esc/F8.
++	if hud.player and hud.player.cosmetic_ui:
++		var moon_ui = hud.player.cosmetic_ui.ui
++		if moon_ui != null and is_instance_valid(moon_ui) and moon_ui.visible:
++			return
+ 	if visible and not panel.visible: return
+ 	if spread.is_visible_in_tree() and event is InputEventKey and event.pressed and not event.echo and not event.get_modifiers_mask() and event.keycode in [KEY_F5,KEY_F9]:
+ 		get_viewport().set_input_as_handled()
+diff --git a/factory/portrait_panel.gd b/factory/portrait_panel.gd
+index df63f29..3fb00b1 100644
+--- a/factory/portrait_panel.gd
++++ b/factory/portrait_panel.gd
+@@ -15,6 +15,7 @@ const SuitIIArt := preload("res://factory/art/hero_latex_suit_ii.png")
+ const SuitArt := preload("res://factory/art/hero_latex_suit.png")
+ const SuitBack := preload("res://factory/art/hero_latex_suit_back.png")
+ const BaseArt := preload("res://factory/art/hero_base.png")
++const RopeFront := preload("res://factory/art/portrait_rope_front.png")
+ const UnboundArt := preload("res://factory/art/hero_unbound.png")
+ const MarkLayers := preload("res://factory/art/portrait_mark.tres")
+ const Layers := preload("res://factory/art/portrait_layers.tres")
+@@ -105,6 +106,10 @@ var expression_tier := 0
+ var framed := true
+ const EggAtlas := preload("res://factory/art/portrait_eggs.png")
+ static var egg_frames := {}
++# Display-only chest plates composed at runtime, keyed by the source artwork.
++static var chest_rope_fronts: Dictionary = {}
++static var chest_belt_overlays: Dictionary = {}
++static var chest_belt_base: Image
+ var egg_material := ShaderMaterial.new()
+ var insert_layer := StandingLayer.new()
+ var insert_material := ShaderMaterial.new()
+@@ -265,7 +270,15 @@ func active_back_slot(body: Body) -> StringName:
+ 	return &"" if showing_home_outfit() else back_slot(body, upper_rope)
+ 
+ static func _uses_unbound_art(body: Body) -> bool:
+-	return body.get_parent().portrait_expression_tier() < 0 if body.get_parent() else not body.has_bindings()
++	var actor := body.get_parent()
++	if actor and body != actor.body:
++		# A cosmetic display twin is judged by the set it is actually showing.
++		if body.restraint_count > 0 or not body.active_gear.is_empty() or body.wearing_heels:
++			return false
++		for slot: StringName in [&"nipples"] + Body.Binding.EGG_SLOTS:
++			if body.is_worn(slot): return false
++		return true
++	return actor.portrait_expression_tier() < 0 if actor else not body.has_bindings()
+ 
+ static func back_slot(body: Body, rope: UpperRope = null) -> StringName:
+ 	if body.sealed_suit: return &""
+@@ -474,12 +487,13 @@ func show_equipment(body: Body, rope: UpperRope = null) -> void:
+ 	# The complete pose stays until the last piece comes off. The optional
+ 	# chest plate follows its binding even when only one front anchor is lost.
+ 	var chest_item := body.binding_at(body.chest_belt_slot())
+-	if not suited and not rope and body.upper_rope:
++	var live_upper := not suited and rope == null and body.upper_rope != null
++	if live_upper:
+ 		var worn_set := body.upper_rope
+-		var chest_rope := chest_item != null and chest_item.is_chest_rope
+ 		# Each rear plate has only a two-hand patch. Never redraw a freed hand.
+ 		var taped := body.is_worn(Body.Binding.TAPE_OUTER) or Body.Binding.TAPE_HANDS.all(body.is_worn)
+-		upper_rope = UpperRope.new(worn_set.front, worn_set.back, worn_set.grade, taped, chest_rope, false)
++		var has_wrap := chest_item != null and chest_item.is_chest_rope
++		upper_rope = UpperRope.new(worn_set.front, worn_set.back, worn_set.grade, taped, has_wrap, false)
+ 		upper_rope.from_equipment = true
+ 	suit_actor = body.get_parent() if has_suit or upper_rope else null
+ 	if not suit_actor:
+@@ -634,9 +648,15 @@ func show_equipment(body: Body, rope: UpperRope = null) -> void:
+ 	arms.texture = _belt_frame(Layers, &"arms", grade - 1, arm_belt) if grade > 0 else null
+ 	chest.texture = _belt_frame(ChestLayers, &"chest", int(full), chest_item) if chest_item and chest_item.kind == Body.Binding.Kind.BELT else null
+ 	if upper_rope:
+-		arms.texture = upper_rope.front_frame()
+-		chest.texture = null
+ 		full = false
++		# Previews use their own toggle. The original frame also covers decoding failures.
++		var combined: Texture2D
++		chest.texture = null
++		if live_upper and upper_rope.chest:
++			combined = _chest_rope_front(upper_rope.front, upper_rope.back, upper_rope.grade, chest_item.level)
++		elif live_upper and chest_item and chest_item.kind == Body.Binding.Kind.BELT:
++			chest.texture = _chest_belt_overlay(_belt_frame(ChestLayers, &"chest", 0, chest_item))
++		arms.texture = combined if combined != null else upper_rope.front_frame()
+ 	# The front plate owns its chest wrap. Previewing it must not change the worn motor.
+ 	var show_rings := standard_front and body.nipple_rings and (not upper_rope or not upper_rope.chest)
+ 	ring_motor = body.motor if show_rings else null
+@@ -838,6 +858,102 @@ func _belt_frame(sheet: SpriteFrames, animation: StringName, frame: int, binding
+ 		return NavyLayers.get_frame_texture(animation, frame)
+ 	return sheet.get_frame_texture(animation + "_black" if binding and binding.advanced else animation, frame)
+ 
++static func _rgba_image(texture: Texture2D) -> Image:
++	if texture == null: return null
++	var image := texture.get_image()
++	if image == null or image.is_empty(): return null
++	if image.is_compressed() and image.decompress() != OK: return null
++	if image.get_format() != Image.FORMAT_RGBA8:
++		image.convert(Image.FORMAT_RGBA8)
++	return image
++
++# Composite before filtering so the wrap samples the upper plate at its edges.
++static func _chest_rope_front(front: int, back: int, upper_grade: int, chest_grade: int) -> Texture2D:
++	var straight := int(back == Body.Upper.Back.STRAIGHT)
++	var upper_col := front * 3 + clampi(upper_grade, 2, 4) - 2
++	var chest_col := front * 3 + clampi(chest_grade, 2, 4) - 2
++	var key := Vector3i(upper_col, chest_col, straight)
++	if chest_rope_fronts.has(key): return chest_rope_fronts[key]
++	var atlas := _rgba_image(RopeFront)
++	if atlas == null: return null
++	var row := 8 + straight * 544
++	var combined := atlas.get_region(Rect2i(upper_col * 662, row, 662, 528))
++	var plain := atlas.get_region(Rect2i(chest_col * 662, row, 662, 528))
++	var wrapped := atlas.get_region(Rect2i(chest_col * 662, row + 2 * 544, 662, 528))
++	if combined == null or plain == null or wrapped == null: return null
++	for y in 528:
++		for x in 662:
++			var a := plain.get_pixel(x, y)
++			var b := wrapped.get_pixel(x, y)
++			# Compare within the chest grade, ignoring export drift below 4/255.
++			if absi(a.r8 - b.r8) >= 4 or absi(a.g8 - b.g8) >= 4 or absi(a.b8 - b.b8) >= 4 or absi(a.a8 - b.a8) >= 4:
++				combined.set_pixel(x, y, b)
++	combined.generate_mipmaps()
++	var plate := AtlasTexture.new()
++	plate.atlas = ImageTexture.create_from_image(combined)
++	plate.region = Rect2(0, 0, 662, 528)
++	plate.margin = Rect2(Vector2(0, 408), StandingLayer.CANVAS - Vector2(662, 528))
++	chest_rope_fronts[key] = plate
++	return plate
++
++# The chest-belt frames are baked relative to a reference portrait that also
++# carries arm-belt shading. Take the pixels that differ from the clean base
++# portrait, but only inside the horizontal belt band, so the broad skin fringe
++# above/below is dropped while the complete leather band and buckle survive.
++# All leather colours share one silhouette (identical alpha), so the mask is
++# derived from the red "chest" reference and applied to black/navy frames too.
++static func _chest_belt_overlay(frame: Texture2D) -> Texture2D:
++	if not (frame is AtlasTexture): return frame
++	var atlas_frame := frame as AtlasTexture
++	var key := "%s:%s" % [atlas_frame.atlas.resource_path, str(atlas_frame.region)]
++	if chest_belt_overlays.has(key): return chest_belt_overlays[key]
++	var source := _rgba_image(atlas_frame.atlas)
++	if chest_belt_base == null: chest_belt_base = _rgba_image(BaseArt)
++	if source == null or chest_belt_base == null: return frame
++	var region := Rect2i(atlas_frame.region)
++	var patch := source.get_region(region)
++	if patch == null: return frame
++	var full := 1 if region.size.y > 158 else 0
++	var reference: AtlasTexture = ChestLayers.get_frame_texture(&"chest", full)
++	var ref_region := Rect2i(reference.region)
++	var ref_source := _rgba_image(reference.atlas)
++	if ref_source == null: return frame
++	var ref_patch := ref_source.get_region(ref_region)
++	if ref_patch == null: return frame
++	# Rows measured on the 484x152 wide-belt frame (row 0 of the chest atlas).
++	# The full-arms cut is taller; its belt sits in the same relative band.
++	var row_from := 62 if full == 0 else 67
++	var row_to := 125 if full == 0 else 135
++	row_from = mini(row_from, region.size.y)
++	row_to = mini(row_to, region.size.y)
++	var origin := Vector2i(roundi(atlas_frame.margin.position.x), roundi(atlas_frame.margin.position.y))
++	var overlay := Image.create(region.size.x, region.size.y, false, Image.FORMAT_RGBA8)
++	for y in range(row_from, row_to):
++		for x in region.size.x:
++			var rp := ref_patch.get_pixel(x, y)
++			if rp.a <= 0.0: continue
++			var bx := origin.x + x
++			var by := origin.y + y
++			if bx >= 0 and by >= 0 and bx < chest_belt_base.get_width() and by < chest_belt_base.get_height():
++				var a := chest_belt_base.get_pixel(bx, by)
++				var delta := maxf(absf(a.r - rp.r), maxf(absf(a.g - rp.g), absf(a.b - rp.b)))
++				if a.a > 0.0 and delta < 48.0 / 255.0: continue
++			var c := patch.get_pixel(x, y)
++			if c.a <= 0.0: continue
++			overlay.set_pixel(x, y, c)
++	# fix_alpha_edges also recolours faint pixels. Restore every nonzero alpha texel.
++	var original := overlay.duplicate() as Image
++	overlay.fix_alpha_edges()
++	overlay.blit_rect_mask(original, original, Rect2i(Vector2i.ZERO, region.size), Vector2i.ZERO)
++	overlay.generate_mipmaps()
++	var texture := ImageTexture.create_from_image(overlay)
++	var plate := AtlasTexture.new()
++	plate.atlas = texture
++	plate.region = Rect2(0, 0, region.size.x, region.size.y)
++	plate.margin = Rect2(Vector2(origin), StandingLayer.CANVAS - Vector2(region.size))
++	chest_belt_overlays[key] = plate
++	return plate
++
+ func refresh_expression(body: Body) -> void:
+ 	if fixed_outfit: return
+ 	var actor := body.get_parent()
+diff --git a/factory/posture_controls.gd b/factory/posture_controls.gd
+index 1336e3a..12754fc 100644
+--- a/factory/posture_controls.gd
++++ b/factory/posture_controls.gd
+@@ -90,7 +90,7 @@ func _ready() -> void:
+ 	_refresh_actions()
+ 
+ func _pad_up_pose() -> Actor.Posture:
+-	if Actor.Body.K9.no_feet(player.body): return Actor.Posture.CROUCHING
++	if player.k9_no_feet(): return Actor.Posture.CROUCHING
+ 	return Actor.Posture.CROUCHING if player.posture == Actor.Posture.STANDING else Actor.Posture.STANDING
+ 
+ func _notification(what: int) -> void:
+@@ -102,7 +102,7 @@ func _labels() -> void:
+ 		var shortcut: String = option[3] if device.using_gamepad else Keys.label(option[1])
+ 		var inactive_up: bool = device.using_gamepad and option[3] == "↑" and option[0] != _pad_up_pose()
+ 		var label: String = option[2]
+-		if option[0] == Actor.Posture.SUPINE and Actor.Body.K9.active(player.body):
++		if option[0] == Actor.Posture.SUPINE and player.k9_active():
+ 			label = "趴下" if _toggle_down() else "爬行"
+ 		buttons[option[0]].tooltip_text = label
+ 		buttons[option[0]].accessibility_name = label
+@@ -120,19 +120,19 @@ func _lie_down() -> void:
+ 
+ # Keep the original two rows. With free feet the crawl button doubles as prone.
+ func _toggle_down() -> bool:
+-	return (Actor.Body.K9.active(player.body) and not Actor.Body.K9.no_feet(player.body)
++	return (player.k9_active() and not player.k9_no_feet()
+ 		and player.posture == Actor.Posture.SUPINE and not player.k9_prone)
+ 
+ func _refresh_actions() -> void:
+-	var hind := Actor.Body.K9.no_feet(player.body)
+-	var crawling := Actor.Body.K9.active(player.body)
++	var hind := player.k9_no_feet()
++	var crawling := player.k9_active()
+ 	if k9_down.visible != hind or crawling != _k9_active:
+ 		_k9_active = crawling
+ 		k9_down.visible = hind
+ 		buttons[Actor.Posture.STANDING].visible = not hind
+ 		_labels()
+ 		_show_posture(player.posture)
+-	k9_down.disabled = not Actor.Body.K9.can_lie_down(player)
++	k9_down.disabled = not player.k9_can_lie_down()
+ 	if _movement_locked != player.movement_locked:
+ 		_movement_locked = player.movement_locked
+ 		_show_mode()
+@@ -174,7 +174,7 @@ func _input(event: InputEvent) -> void:
+ 			var pose: Actor.Posture = option[0]
+ 			if event is InputEventJoypadButton and pose == Actor.Posture.STANDING:
+ 				pose = player.posture if player.posture_target >= 0 else _pad_up_pose()
+-			if pose == Actor.Posture.SUPINE and player.posture == pose and not player.k9_prone and Actor.Body.K9.active(player.body):
++			if pose == Actor.Posture.SUPINE and player.posture == pose and not player.k9_prone and player.k9_active():
+ 				player.k9_lie_down()
+ 			else:
+ 				player.set_posture(pose)
+@@ -193,10 +193,9 @@ func _choose_posture(value: Actor.Posture) -> void:
+ 	_show_posture(player.posture)
+ 
+ func _show_posture(value: Actor.Posture) -> void:
+-	if device.using_gamepad or Actor.Body.K9.active(player.body): _labels()
++	if device.using_gamepad or player.k9_active(): _labels()
+ 	var down := k9_down.visible and player.k9_prone
+ 	k9_down.set_pressed_no_signal(down)
+ 	for pose in buttons:
+ 		buttons[pose].set_pressed_no_signal(pose == value and not down)
+ 	active_line.follow(k9_down if down else buttons[value])
+-
+diff --git a/factory/run_state.gd b/factory/run_state.gd
+index faa4905..f10ccc0 100644
+--- a/factory/run_state.gd
++++ b/factory/run_state.gd
+@@ -265,7 +265,7 @@ static func restore(stage) -> void:
+ 	_restore_actor(stage.player,data.actor)
+ 	if data.has("k9"):
+ 		stage.player.set_meta(&"k9_ack", data.k9.ack)
+-		if data.k9.prone and stage.player.body.K9.active(stage.player.body):
++		if data.k9.prone and stage.player.k9_active():
+ 			stage.player.k9_prone = true
+ 			stage.player.apply_fitted_posture(stage.player.Posture.SUPINE, stage.player.global_position)
+ 	book.restore(stage,data.items)
+diff --git a/factory/save_slots.gd b/factory/save_slots.gd
+index 6a6d38a..fcbe5aa 100644
+--- a/factory/save_slots.gd
++++ b/factory/save_slots.gd
+@@ -538,9 +538,8 @@ static func _can_restore(data: Dictionary) -> bool:
+ 	if not _valid_stock(data): return false
+ 	if not items.held is Array or items.held.size() != 4 or not items.pockets is Array:
+ 		return false
+-	var pocket_count := Inventory.pocket_capacity(data.build.points.z)
+-	# The previous bag had one fewer slot per tier. Earlier runs always saved two.
+-	if items.pockets.size() not in [pocket_count, pocket_count - 1, 2]:
++	# Official saves use 1–4 pockets. The expanded bag always serializes eight.
++	if items.pockets.size() not in [1,2,3,4,Inventory.MAX_POCKETS]:
+ 		return false
+ 	var paper_ids: Array = [null, &""] + Items.Catalog.ids("paper")
+ 	for row in items.records:
+@@ -1013,3 +1012,24 @@ static func load_run(tree: SceneTree, data: Dictionary, number := 0, record := {
+ 	if data.has("start"): tree.remove_meta(PENDING)
+ 	tree.paused = false
+ 	return true
++
++# Update only the owning checkpoint. Never save the live scene over it, nor
++# advance play time, lose a pending inventory edit or overwrite a newer revision.
++static func store_workshop_coins(game: Session, before: Dictionary) -> bool:
++	if game != Session.current or not game.number: return false
++	var record := read(game.number)
++	if not same_revision(game.revision, record) or not record.has("data") or not record.data.has("profile"): return false
++	var data: Dictionary = record.data
++	var stored: Dictionary = data.profile.progress.escape
++	if stored.archive.get("revision",0) != before.get("revision",0) or stored.archive.coins != before.coins: return false
++	var progress: Dictionary = game.files.progress
++	if stored.get("profile_id","") != progress.escape.get("profile_id",""): return false
++	if stored.get("settlements",{}) != progress.escape.settlements: return false
++	stored.archive.coins = progress.escape.archive.coins
++	stored.archive["revision"] = progress.escape.archive.revision
++	stored["balance_check"] = progress.escape.balance_check
++	data.profile.progress["wallet"] = progress.wallet.duplicate(true)
++	if not _commit(game.number,data,game.revision): return false
++	game.bind_slot(game.number,read(game.number))
++	if game.number == AUTO: game.auto_revision = game.revision
++	return true
+diff --git a/factory/save_transfer.gd b/factory/save_transfer.gd
+index 11682d1..918ca67 100644
+--- a/factory/save_transfer.gd
++++ b/factory/save_transfer.gd
+@@ -17,6 +17,12 @@ const ZIP_NAME := "save_transfer.zip"
+ const MAX_BYTES := 64 * 1024 * 1024
+ const NAMES := [Profile.SAVE_PREFIX + "escape_progress.cfg", Profile.SAVE_PREFIX + "talents.cfg", Profile.SAVE_PREFIX + "talents_slots.cfg", Profile.SAVE_PREFIX + "talents_terms.cfg"]
+ const PRESET := [Profile.SAVE_PREFIX + "escape_progress_preset.cfg", Profile.SAVE_PREFIX + "talents_preset.cfg", Profile.SAVE_PREFIX + "talents_preset_slots.cfg", Profile.SAVE_PREFIX + "talents_preset_terms.cfg"]
++# 0.04 exported the ordinary names even when the source was a preset.
++const OLD_NAMES := ["g2_escape_progress.cfg", "g2_talents.cfg", "g2_talents_slots.cfg", "g2_talents_terms.cfg"]
++const OLD_PRESET := ["g2_escape_progress_preset.cfg", "g2_talents_preset.cfg", "g2_talents_preset_slots.cfg", "g2_talents_preset_terms.cfg"]
++var conversion := {}
++var import_problem := ""
++
+ enum DialogKind { NONE, DISPLAY, FILE, EMBEDDED }
+ var retry_number := 0
+ var alternate: Button
+@@ -533,6 +539,7 @@ func _fail(reason: String, hint: String = "") -> bool:
+ 		elif pending in [3, 5]: hint = "导入失败，请检查存档包和读取权限"
+ 		else: hint = "操作失败，请查看详细日志"
+ 	_status(hint, true)
++	import_problem = reason
+ 	_log("FAIL  " + tr(reason))
+ 	return false
+ 
+@@ -716,8 +723,9 @@ func _write_export(path: String, number: int) -> bool:
+ 
+ func _import_zip(path: String, number: int) -> bool:
+ 	if _has_dialog(): return false
++	import_problem = ""
+ 	var ok := _read_import(path, number)
+-	if not ok: _status("导入失败，请确认所选 ZIP 是可读取的有效存档包", true)
++	if not ok: _status("导入失败 · " + (import_problem if import_problem else "请检查详细日志"), true)
+ 	return ok
+ 
+ func _read_import(path: String, number: int) -> bool:
+@@ -759,6 +767,10 @@ func _read_import(path: String, number: int) -> bool:
+ 		detail.append("%s  %d B" % [key, incoming[key].size()])
+ 	package_label.text = tr("包信息    %s    %s    共 %d 个文件\n%s") % [
+ 		tr(parsed["source"]), tr(parsed["time"]), incoming.size(), "    ".join(detail)]
++	if conversion:
++		package_label.text += "\n0.04 → 0.05　等级 %d → %d　魔法币 %d → %d　保留物品 %d 件、技能 %d 项" % [
++			conversion.before, conversion.level, conversion.balance, conversion.coins, conversion.items, conversion.skills]
++		package_label.text += "\n天赋、勋章、历史和保底重置。旧局内存档不转换。"
+ 	compat_label.text = _compat_text(import_report)
+ 	compat_box.visible = not compat_label.text.is_empty()
+ 	compat_label.visible = compat_box.visible
+@@ -799,7 +811,7 @@ func _safe_member(name: String) -> bool:
+ func _save_member(name: String) -> bool:
+ 	if name.ends_with("/") or name.begins_with("__MACOSX/"): return false
+ 	var leaf: String = name.get_file()
+-	return leaf in NAMES or leaf in PRESET or leaf == "manifest.json"
++	return leaf in NAMES or leaf in PRESET or leaf in OLD_NAMES or leaf in OLD_PRESET or leaf == "manifest.json"
+ 
+ func _member_sizes(data: PackedByteArray) -> Dictionary:
+ 	var end: int = data.size() - 22
+@@ -812,6 +824,7 @@ func _member_sizes(data: PackedByteArray) -> Dictionary:
+ 	var start: int = data.decode_u32(end + 16)
+ 	if count > 256 or count != data.decode_u16(end + 8) or start + data.decode_u32(end + 12) != end: return {}
+ 	var sizes: Dictionary = {}
++	var expanded := 0
+ 	var pos: int = start
+ 	for i in count:
+ 		if pos + 46 > end or data.decode_u32(pos) != 0x02014b50: return {}
+@@ -822,7 +835,9 @@ func _member_sizes(data: PackedByteArray) -> Dictionary:
+ 		var member: String = encoded.get_string_from_utf8()
+ 		if member.to_utf8_buffer() != encoded or not _safe_member(member) or sizes.has(member): return {}
+ 		var length: int = data.decode_u32(pos + 24)
+-		if _save_member(member) and length > MAX_BYTES: return {}
++		if _save_member(member):
++			expanded += length
++			if expanded > MAX_BYTES: return {}
+ 		var local: int = data.decode_u32(pos + 42)
+ 		if local + 30 > start or data.decode_u32(local) != 0x04034b50: return {}
+ 		var flags: int = data.decode_u16(pos + 8)
+@@ -831,14 +846,17 @@ func _member_sizes(data: PackedByteArray) -> Dictionary:
+ 		var offset: int = local + 30 + name_size + data.decode_u16(local + 28)
+ 		if offset + data.decode_u32(pos + 20) > start: return {}
+ 		if data.slice(local + 30, local + 30 + name_size) != encoded: return {}
+-		if (flags & 8) == 0 and data.decode_u32(local + 22) != length: return {}
++		# Data descriptors permit zero placeholders in the local header.
++		for field in [14, 18, 22]:
++			var value := data.decode_u32(local + field)
++			if value != data.decode_u32(pos + field + 2) and (value != 0 or (flags & 8) == 0): return {}
+ 		sizes[member] = length
+ 		pos = after
+ 	return sizes if pos == end else {}
+ 
+ func _valid_manifest(meta: Dictionary, raw: Dictionary) -> bool:
+ 	var version = meta.get("format")
+-	if not (version is float or version is int) or version != 1 or meta.get("game") != Profile.SAVE_GAME: return false
++	if not (version is float or version is int) or version != 1 or meta.get("game") not in [Profile.SAVE_GAME, "0.04"]: return false
+ 	var id = meta.get("source_slot")
+ 	if not (id is int or id is float) or id < 0 or id > MAX_SLOT or int(id) != id: return false
+ 	if meta.get("source_slot_name") != slot_name(int(id)): return false
+@@ -885,18 +903,19 @@ func _validate(reader: ZIPReader, sizes: Dictionary) -> Dictionary:
+ 		else:
+ 			var role: int = NAMES.find(leaf)
+ 			if role < 0: role = PRESET.find(leaf)
++			if role < 0: role = OLD_NAMES.find(leaf)
++			if role < 0: role = OLD_PRESET.find(leaf)
+ 			if role < 0 or roles.has(role):
+ 				_fail(tr("重复或未知的存档角色 ") + leaf)
+ 				return {}
+ 			roles[role] = leaf
+ 		members[leaf] = member
+ 	if not roles.has(0):
+-		_fail("请选择 0.05 版导出的存档包")
++		_fail("缺少 0.04 或 0.05 的养成进度文件（escape_progress.cfg）")
+ 		return {}
+ 	var contents: Dictionary = {}
+ 	var raw: Dictionary = {}
+ 	var meta: Dictionary = {}
+-	var legacy_preset: bool = false
+ 	for leaf in members:
+ 		var member: String = members[leaf]
+ 		var bytes: PackedByteArray = reader.read_file(member, true)
+@@ -913,22 +932,58 @@ func _validate(reader: ZIPReader, sizes: Dictionary) -> Dictionary:
+ 			raw[leaf] = bytes
+ 	for role in roles:
+ 		var leaf: String = roles[role]
+-		if leaf in PRESET: legacy_preset = true
+ 		contents[NAMES[role]] = raw[leaf]
+ 	if not members.has("manifest.json") or not _valid_manifest(meta, raw):
+-		_fail("manifest.json 版本、来源、文件清单、大小或 SHA-256 不符")
++		_fail("manifest.json 版本、来源槽位编号或名称、文件清单、大小或 SHA-256 不符")
+ 		return {}
+-	if not _valid_contents(contents): return {}
++	var old: bool = meta.game == "0.04"
++	var preset: bool = roles[0] in OLD_PRESET
++	for leaf in raw:
++		if old:
++			if (preset and (meta.source_slot != 1 or leaf not in OLD_PRESET)) or (not preset and leaf not in OLD_NAMES):
++				_fail("0.04 文件名集合与来源槽位不符，不能混用预设档名和普通档名")
++				return {}
++		elif leaf not in NAMES and leaf not in PRESET:
++			_fail("0.05 清单与存档文件版本不符")
++			return {}
++	if old:
++		for extra in ignored:
++			if not extra.ends_with("/") or extra != parent:
++				_fail("0.04 包含清单外的条目 " + extra.left(80))
++				return {}
++	if not _valid_contents(contents, old): return {}
++	if old:
++		contents = _convert_previous(contents)
++		if contents.is_empty(): return {}
+ 	if not ignored.is_empty():
+ 		var sample := PackedStringArray()
+ 		for i in mini(ignored.size(), 5): sample.append(ignored[i].left(80))
+ 		_log(tr("忽略 %d 个无关文件/目录：%s%s") % [ignored.size(), ", ".join(sample), " …" if ignored.size() > 5 else ""])
+-	var source: String = "预设档（旧格式）" if legacy_preset else "未知来源（旧格式）"
+-	if meta.has("source_slot"): source = "养成进度" if meta.source_slot == 1 else meta.source_slot_name
+-	return {"contents": contents, "source": source,
+-		"time": meta.get("exported_at", "无导出时间")}
++	var source: String = meta.source_slot_name if old or meta.source_slot != 1 else "养成进度"
++	return {"contents": contents, "source": source, "time": meta.exported_at}
+ 
+-func _valid_contents(contents: Dictionary) -> bool:
++# Only run after checking every member, including the optional configs that will
++# be reset. Keep data in memory until the ordinary placement transaction runs.
++func _convert_previous(contents: Dictionary) -> Dictionary:
++	var cfg := ConfigFile.new()
++	if cfg.parse(contents[NAMES[0]].get_string_from_utf8()) != OK or cfg.has_section("wallet") or cfg.has_section_key("escape","balance_check"):
++		_fail("不是可转换的 0.04 成长档")
++		return {}
++	var report := {}
++	var data := Saves.Previous.convert_profile(cfg, report)
++	if data.is_empty():
++		_fail("0.04 存档无有效成长内容，无法转换")
++		return {}
++	var result := {}
++	for i in 2:
++		var config := ConfigFile.new()
++		Profile.Session.unpack(config, data.profile[["progress", "build"][i]])
++		result[NAMES[i]] = config.encode_to_text().to_utf8_buffer()
++	if not _valid_contents(result): return {}
++	conversion = report
++	return result
++
++func _valid_contents(contents: Dictionary, converting := false) -> bool:
+ 	if not contents.has(NAMES[0]): return _fail("缺少养成进度文件")
+ 	# ConfigFile may decode object/resource constructors. These profiles only store data.
+ 	var unsafe_value := RegEx.new()
+@@ -952,7 +1007,7 @@ func _valid_contents(contents: Dictionary) -> bool:
+ 	if not problem.is_empty():
+ 		_fail(tr("此存档在当前版本中无法读取：") + tr(problem))
+ 		return false
+-	import_report = Profile.compat_report(cfg)
++	if not converting: import_report = Profile.compat_report(cfg)
+ 	return true
+ 
+ func _compat_text(report: Dictionary) -> String:
+@@ -991,6 +1046,7 @@ func _reset_placement() -> void:
+ 	result_label.text = ""
+ 	incoming = {}
+ 	import_report = {}
++	conversion = {}
+ 	compat_label.text = ""
+ 	target_slot = -1
+ 	restore_box.hide()
+@@ -1038,7 +1094,7 @@ func _choose_target(id: int) -> void:
+ 	if id == 0:
+ 		confirm_label.text = tr("覆盖个人档？系统将保留上一版。")
+ 	elif _has_files(id):
+-		confirm_label.text = tr("覆盖 %s？原档无法恢复，请先导出。") % slot_caption(base_prefix, id)
++		confirm_label.text = tr("覆盖 %s？没有内部备份，原档无法恢复，请先导出。") % slot_caption(base_prefix, id)
+ 	else:
+ 		confirm_label.text = tr("将覆盖") + tr(slot_name(id)) + tr("。")
+ 	confirm_label.text += tr("\n新档案不继承旧局内存档。存档包中缺少的配置会被移除。")
+@@ -1375,6 +1431,9 @@ func _commit_import(id: int, overwrite: bool) -> void:
+ 	if not overwrite and next_free_slot() == -1:
+ 		_fail("操作槽位已满")
+ 		return
++	if conversion and not Saves.first_empty():
++		_fail("0.05 读档位已满，请先腾出一个手动存档位", "读档位已满，未写入")
++		return
+ 	if not _replace_set(id, incoming, WriteMode.OVERWRITE if overwrite else WriteMode.NEW_SLOT): return
+ 	var count: int = incoming.size()
+ 	var message: String
+@@ -1388,6 +1447,8 @@ func _commit_import(id: int, overwrite: bool) -> void:
+ 		if id == current_slot: current_replaced = true
+ 	else:
+ 		message = tr("已存入%s（%d 个文件）。") % [tr(slot_name(id)), count]
++	if conversion:
++		message = "0.04 已转换为 0.05。" + message + "关闭管理器后可在「读档」中继续。"
+ 	_log("[%d] PASS %s" % [import_number, message])
+ 	_status((tr("已覆盖") if overwrite else tr("已放入")) + tr(slot_name(id)))
+ 	_show_result(id, message + tr("\n是否切换到这个档案？"))
+diff --git a/factory/spell_slot.gd b/factory/spell_slot.gd
+index e890eba..f329501 100644
+--- a/factory/spell_slot.gd
++++ b/factory/spell_slot.gd
+@@ -38,12 +38,30 @@ func _ready() -> void:
+ 	set_process_unhandled_input(false)
+ 	mouse_exited.connect(_clear_target)
+ 
++# The spell bar keeps the official fixed glyph sizes. The right-hand column
++# fills the available height instead, so its tiles scale the glyph with the tile.
++var _grid_tile := false
++
+ func fit_tile(tile: Vector2, split: bool) -> void:
+-	custom_minimum_size = tile
++	_grid_tile = false
+ 	var edge := (34 if _named else 46) if split else (58 if _named else 72)
+ 	var top := 15 if split and _named else (17 if split else (19 if _named else 26))
+-	var bottom := int(tile.y) - top - edge
+-	add_theme_constant_override("icon_max_width", edge)
++	_apply_tile(tile, top, edge)
++
++func fit_grid_tile(tile: Vector2, split: bool) -> void:
++	_grid_tile = true
++	var edge := tile.y * ((0.36 if _named else 0.44) if split else (0.45 if _named else 0.55))
++	edge = clampf(edge, 22.0, minf(tile.x - 12.0, 110.0))
++	var top := 15 if split and _named else (17 if split else (19 if _named else 26))
++	if not split and _named:
++		top = maxi(top, int((tile.y - 41.0 - edge) * 0.5))
++	_apply_tile(tile, top, edge)
++
++func _apply_tile(tile: Vector2, top: int, edge: float) -> void:
++	custom_minimum_size = tile
++	var glyph := int(round(edge))
++	var bottom := int(tile.y) - top - glyph
++	add_theme_constant_override("icon_max_width", glyph)
+ 	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+ 		var box := get_theme_stylebox(state) as StyleBoxFlat
+ 		box.content_margin_top = top
+@@ -54,7 +72,11 @@ func fit_tile(tile: Vector2, split: bool) -> void:
+ func set_layout(named: bool) -> void:
+ 	if _named == named: return
+ 	_named = named
+-	fit_tile(custom_minimum_size, custom_minimum_size.y < Face.CommandHeight)
++	var split := custom_minimum_size.y < Face.CommandHeight
++	if _grid_tile:
++		fit_grid_tile(custom_minimum_size, split)
++	else:
++		fit_tile(custom_minimum_size, split)
+ 
+ func glyph_center() -> Vector2:
+ 	var skin := get_theme_stylebox("normal")
+@@ -210,3 +232,29 @@ func _notification(what: int) -> void:
+ 		_clear_target()
+ 	elif what in [NOTIFICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED]:
+ 		_clear_press()
++
++# The session owns its order. Mirror each save separately so opening another
++# copy of the same profile cannot inherit unsaved changes from this run.
++const ORDER_PATH := "user://spell_bar.cfg"
++const Session := preload("res://player/save_session.gd")
++
++static func read_order(session: Session, cfg: ConfigFile) -> Error:
++	if session and session.files.has("bar"): return session.read(cfg,"bar")
++	var status := cfg.load(ORDER_PATH)
++	if status not in [OK, ERR_FILE_NOT_FOUND]: return status
++	if session:
++		for section in cfg.get_sections():
++			if section != "slots": cfg.erase_section(section)
++		session.store("bar",cfg)
++	return status
++
++static func save_order(session: Session, profile: String, order: PackedStringArray) -> bool:
++	var cfg := ConfigFile.new()
++	if read_order(session,cfg) not in [OK,ERR_FILE_NOT_FOUND]: return false
++	cfg.set_value("slots",profile,order)
++	if not session: return cfg.save(ORDER_PATH) == OK
++	if not session.store("bar",cfg): return false
++	var mirror := ConfigFile.new()
++	if mirror.load(ORDER_PATH) not in [OK,ERR_FILE_NOT_FOUND]: return false
++	mirror.set_value("run_%d" % session.number,profile,order)
++	return mirror.save(ORDER_PATH) == OK
+diff --git a/factory/struggle_trial.gd b/factory/struggle_trial.gd
+index 01c9583..370ebe1 100644
+--- a/factory/struggle_trial.gd
++++ b/factory/struggle_trial.gd
+@@ -461,7 +461,7 @@ func _show_modal(slot: StringName = &"") -> void:
+ 		get_tree().paused = true
+ 	inspector.hide()
+ 	target_slot = slot if live else inspector.selected
+-	portrait.present(inspector.body, target_slot, binding if live else null)
++	portrait.present(inspector.body.get_parent().view_body(), target_slot, binding if live else null)
+ 	shade.show()
+ 	if not _switching_round:
+ 		if _entry_tween and _entry_tween.is_valid():
+@@ -1125,4 +1125,3 @@ func _advance_round(delta: float) -> void:
+ 		_finish_round()
+ 	if round_state.phase != Round.Phase.READY:
+ 		board.queue_redraw()
+-
+diff --git a/factory/talent_menu.gd b/factory/talent_menu.gd
+index 432cf5f..0fa9df0 100644
+--- a/factory/talent_menu.gd
++++ b/factory/talent_menu.gd
+@@ -11,6 +11,11 @@ const Sheet := Vector2(1296, 820)
+ const Art := preload("res://factory/talent_art.gd")
+ const Tones := Art.Tones
+ const Rule := Art.Rule
++const BasePerception := preload("res://player/perception_spell.tres")
++const BaseBolt := preload("res://player/magic_bolt_spell.tres")
++const BaseUnlock := preload("res://player/unlock_spell.tres")
++const SpellSlot := preload("res://factory/spell_slot.gd")
++const Readout := preload("res://factory/spell_readout.gd")
+ signal closed
+ signal saved
+ var launch_after_save := false
+@@ -70,6 +75,12 @@ var spell_names: Array[Label] = []
+ var base_buttons: Array[Button] = []
+ var base_names: Array[Label] = []
+ var base_icons: Array[TextureRect] = []
++var order_panel: Panel
++var order_view: Control
++var order_button: Button
++var order_tiles: Array[SpellSlot] = []
++var order_spells: Array = []
++var order_status: Label
+ 
+ const Keys := preload("res://factory/key_bindings.gd")
+ 
+@@ -212,20 +223,22 @@ func _ready() -> void:
+ 	for i in 3: _make_stat(i)
+ 	_make_sites()
+ 	_make_spells()
+-	notice = _label(allocation, Rect2(36, 752, 860, 54), "", 18, Style.Gold)
++	notice = _label(allocation, Rect2(36, 752, 660, 54), "", 18, Style.Gold)
++	order_button = _button(allocation, Rect2(704, 750, 206, 58), "技能栏顺序", _open_order)
+ 	_button(allocation, Rect2(924, 750, 108, 58), "取消", _close)
+ 	save_button = _button(allocation, Rect2(1046, 750, 218, 58), "下一步" if launch_after_save else "保存天赋", _save, true)
+ 	hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+-	_place(allocation, hint_panel, Rect2(32, 741, 890, 78))
++	_place(allocation, hint_panel, Rect2(32, 741, 660, 78))
+ 	hint_icon = _icon(hint_panel, Vector2(0,15), null, 48)
+-	hint_title = _label(hint_panel, Rect2(66,5,820,32), "", 19, Style.Gold)
+-	hint_text = _label(hint_panel, Rect2(66,33,812,44), "", 17, Style.Print)
++	hint_title = _label(hint_panel, Rect2(66,5,580,32), "", 19, Style.Gold)
++	hint_text = _label(hint_panel, Rect2(66,37,588,34), "", 18, Style.Print)
+ 	hint_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+ 	_sync()
+ 	_open_skills()
+ 
+ func _open_presets() -> void:
+ 	if preset_panel: return
++	if order_panel: _dismiss_order()
+ 	from_skills = skill_panel != null
+ 	if skill_panel: _close_skills()
+ 	allocation.hide()
+@@ -327,6 +340,7 @@ func _dismiss_presets() -> void:
+ 
+ func _open_skills() -> void:
+ 	if skill_panel: return
++	if order_panel: _dismiss_order()
+ 	if preset_panel: _dismiss_presets()
+ 	allocation.hide()
+ 	allocation_button.set_pressed_no_signal(false)
+@@ -339,7 +353,9 @@ func _open_skills() -> void:
+ 	skill_panel.rows[skill_panel.choice].grab_focus()
+ 
+ func _close_skills() -> void:
+-	if preset_panel:
++	if order_panel:
++		_dismiss_order()
++	elif preset_panel:
+ 		_dismiss_presets()
+ 	elif skill_panel:
+ 		last_skill = skill_panel.choice if skill_panel.levels.max() else -1
+@@ -461,6 +477,198 @@ func _make_spells() -> void:
+ 		button.pressed.connect(_inspect.bind(button))
+ 		_watch_hint(button)
+ 
++func _bar_set() -> Array:
++	var unlock: Resource = Build.REMOTE if Build.REMOTE in build.loadout else BaseUnlock
++	var spells: Array = [BasePerception, BaseBolt, unlock]
++	for spell in build.loadout:
++		if spell != unlock and not spells.has(spell):
++			spells.append(spell)
++	return spells
++
++func _bar_profile() -> String:
++	var ids := PackedStringArray()
++	for spell in _bar_set():
++		ids.append(spell.id)
++	ids.sort()
++	return ",".join(ids)
++
++func _bar_spells_in_order() -> Array:
++	var spells := _bar_set()
++	var by_id := {}
++	var ids := PackedStringArray()
++	for spell in spells:
++		var id: String = spell.id
++		by_id[id] = spell
++		ids.append(id)
++	ids.sort()
++	var order := PackedStringArray()
++	for spell in spells:
++		order.append(spell.id)
++	var config := ConfigFile.new()
++	if SpellSlot.read_order(Build.Progress.Session.for_origin(build.progress.slot),config) == OK:
++		var saved: Variant = config.get_value("slots", ",".join(ids), PackedStringArray())
++		if saved is PackedStringArray and saved.size() == ids.size():
++			var sorted: PackedStringArray = saved.duplicate()
++			sorted.sort()
++			if sorted == ids:
++				order = saved
++	var result := []
++	for id in order:
++		result.append(by_id[id])
++	return result
++
++func _save_bar_order(order: PackedStringArray) -> bool:
++	return SpellSlot.save_order(Build.Progress.Session.for_origin(build.progress.slot),_bar_profile(),order)
++
++# 技能栏顺序页：显示局内右侧技能栏的实物（2 列上限、单数末位跨两格、图标随格子缩放），
++# 直接在这页拖动技能格换位，顺序与局内共用 spell_bar.cfg。
++func _open_order() -> void:
++	if order_panel:
++		return
++	if preset_panel:
++		_dismiss_presets()
++	if skill_panel:
++		_close_skills()
++	allocation.hide()
++	skill_button.set_pressed_no_signal(false)
++	allocation_button.set_pressed_no_signal(true)
++	order_panel = Panel.new()
++	order_panel.theme = Style.make_theme(CommandFace.BodyFont, 19)
++	order_panel.add_theme_stylebox_override("panel", Style.box(Color("#11192e"), Art.Night.Rim, 0, 0, 8))
++	_place(self, order_panel, Rect2(Vector2.ZERO, Sheet))
++	order_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_KEEP_SIZE)
++	move_child(page_tabs, -1)
++	order_panel.draw.connect(_draw_order_page)
++	page_line.follow(allocation_button, Art.Lilac)
++	_label(order_panel, Rect2(32, 115, 500, 60), "技能栏顺序", 29, Art.Lilac, HORIZONTAL_ALIGNMENT_LEFT, true)
++	_label(order_panel, Rect2(32, 196, 860, 34), "这里显示的就是局内右侧的技能栏。拖动技能格到另一格即可换位，松手后立即保存。", 19, Style.Print)
++	_label(order_panel, Rect2(32, 240, 860, 34), "技能少于 6 个时竖排一列；6 个起改为两列，单数时最后一个技能横跨两格。", 19, Style.Quiet)
++	_label(order_panel, Rect2(32, 284, 860, 34), "顺序按当前这套法术单独保存，局内技能栏直接沿用。", 19, Style.Quiet)
++	_label(order_panel, Rect2(32, 328, 860, 34), "在天赋页增删法术后，这套组合若没排过顺序，会先按默认顺序显示。", 19, Style.Quiet)
++	var frame := Panel.new()
++	var skin := Style.box(Color("#0d1225"), Color.TRANSPARENT, 0, 0, 0)
++	skin.set_border_width_all(0)
++	frame.add_theme_stylebox_override("panel", skin)
++	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
++	_place(order_panel, frame, Rect2(948, 128, 280, 539))
++	order_view = Control.new()
++	order_view.mouse_filter = Control.MOUSE_FILTER_PASS
++	_place(frame, order_view, Rect2(4, 4, 272, 535))
++	_label(order_panel, Rect2(948, 674, 280, 28), "局内右侧技能栏（实际大小）", 15, Style.Quiet, HORIZONTAL_ALIGNMENT_CENTER)
++	order_status = _label(order_panel, Rect2(32, 700, 860, 34), "", 18, Style.Gold)
++	_button(order_panel, Rect2(1046, 750, 218, 58), "返回", _return_from_order)
++	_build_order_view()
++
++func _dismiss_order() -> void:
++	if order_panel:
++		order_panel.hide()
++		order_panel.queue_free()
++	order_panel = null
++	order_view = null
++	order_tiles.clear()
++	order_status = null
++
++func _return_from_order() -> void:
++	_dismiss_order()
++	skill_button.set_pressed_no_signal(false)
++	allocation_button.set_pressed_no_signal(true)
++	allocation.show()
++	page_line.follow(allocation_button, Art.Lilac)
++	_sync()
++	save_button.grab_focus()
++
++func _draw_order_page() -> void:
++	Art.header(order_panel, Art.Lilac)
++	Art.frame(order_panel)
++	order_panel.draw_line(Vector2(12, 106), Vector2(1284, 106), Art.Night.Rim)
++	order_panel.draw_line(Vector2(12, 740), Vector2(1284, 740), Art.Night.Rim)
++
++# Builds the in-run right-hand spell bar at its real size (272x535 content)
++# with the same tiles, names, glyph scaling and drag handler (SpellSlot).
++func _build_order_view() -> void:
++	if order_view == null:
++		return
++	for child in order_view.get_children():
++		order_view.remove_child(child)
++		child.queue_free()
++	order_tiles.clear()
++	order_spells = _bar_spells_in_order()
++	var count: int = order_spells.size()
++	var gap := 4.0
++	var columns := 1
++	var rows := count
++	var tile := Vector2.ZERO
++	var span_last := false
++	if count > 5:
++		columns = 2
++		rows = ceili(count * 0.5)
++		span_last = count % 2 == 1
++		tile.x = maxf(50.0, floorf((272.0 - gap) * 0.5))
++		tile.y = maxf(50.0, floorf((535.0 - gap * (rows - 1)) / rows))
++	else:
++		tile.x = 272.0
++		tile.y = minf(176.0, floorf((535.0 - gap * (rows - 1)) / rows))
++	var split := tile.y < CommandFace.CommandHeight
++	var total: float = rows * tile.y + gap * (rows - 1)
++	var y0: float = floorf((535.0 - total) * 0.5)
++	var named: bool = OS.has_feature("mobile")
++	for i in count:
++		var spell: Resource = order_spells[i]
++		var slot := SpellSlot.new()
++		slot.icon = CommandFace.spell_texture(spell)
++		slot.theme_type_variation = &"SpellSlot"
++		CommandFace.skin(slot, 2, 4, Color("#292949"))
++		slot.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
++		slot.add_theme_color_override("icon_disabled_color", CommandFace.Disabled)
++		slot.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
++		var readout := Readout.new()
++		readout.title.text = spell.resource_name
++		slot.add_child(readout)
++		slot.draw.connect(readout.queue_redraw)
++		slot.swap_requested.connect(_swap_bar)
++		order_view.add_child(slot)
++		var numbered: bool = not named and i < Keys.spell_codes.size()
++		readout.set_input(Keys.key_name(Keys.spell_codes[i]) if numbered else "", named)
++		readout.mana_cost = spell.mana_cost
++		readout._layout()
++		slot.fit_grid_tile(tile, split)
++		slot.tooltip_text = spell.resource_name + "：拖动可与其它技能换位"
++		slot.accessibility_name = "%d. %s" % [i + 1, spell.resource_name]
++		var cell := tile
++		var pos := Vector2.ZERO
++		if columns == 1:
++			pos = Vector2(0.0, y0 + i * (tile.y + gap))
++			cell = Vector2(272.0, tile.y)
++		else:
++			var row := i / columns
++			var column := i % columns
++			if span_last and i == count - 1:
++				pos = Vector2(0.0, y0 + row * (tile.y + gap))
++				cell = Vector2(272.0, tile.y)
++			else:
++				pos = Vector2(column * (tile.x + gap), y0 + row * (tile.y + gap))
++				cell = Vector2(tile.x, tile.y)
++		slot.position = pos
++		slot.size = cell
++		order_tiles.append(slot)
++
++func _swap_bar(source: Button, destination: Button) -> void:
++	var from := order_tiles.find(source)
++	var to := order_tiles.find(destination)
++	if from < 0 or to < 0 or from == to:
++		return
++	var ids := PackedStringArray()
++	for spell in order_spells:
++		ids.append(spell.id)
++	var moved := ids[from]
++	ids[from] = ids[to]
++	ids[to] = moved
++	if not _save_bar_order(ids):
++		if order_status:
++			order_status.text = "无法保存技能顺序"
++		return
++	_build_order_view.call_deferred()
++
+ func _target_value(i: int) -> int:
+ 	for j in Build.Progress.ATTRIBUTE_CAP:
+ 		var mark := steps[i*Build.Progress.ATTRIBUTE_CAP+j]
+@@ -742,7 +950,9 @@ func _close() -> void:
+ func _input(event: InputEvent) -> void:
+ 	if event.is_action_pressed("ui_cancel"):
+ 		get_viewport().set_input_as_handled()
+-		if preset_panel:
++		if order_panel:
++			_return_from_order()
++		elif preset_panel:
+ 			if not preset_list.cancel_edit(): _return_from_presets()
+ 		elif skill_panel and skill_panel.compare.button_pressed:
+ 			skill_panel.compare.set_pressed_no_signal(false)
+diff --git a/factory/title_screen.gd b/factory/title_screen.gd
+index 51476c1..de78a54 100644
+--- a/factory/title_screen.gd
++++ b/factory/title_screen.gd
+@@ -20,7 +20,6 @@ const Matte := preload("res://factory/title_character.gdshader")
+ var character := Sprite2D.new()
+ const AudioMenu := preload("res://factory/audio_menu.gd")
+ const TransferPanel := preload("res://factory/save_transfer.gd")
+-const DeviceMenu := preload("res://factory/device/device_menu.gd")
+ const DisplayOptions := preload("res://factory/display_options.gd")
+ const Device := preload("res://factory/input_device.gd")
+ const Finish := preload("res://factory/interface_finish.gd")
+@@ -99,10 +98,6 @@ func _ready() -> void:
+ 	switch.overhead.size = Vector2(222,50)
+ 	$Menu.add_child(switch.overhead)
+ 	_add_health_switch()
+-	var pairing := _appearance_button("DevicePair",128)
+-	DeviceMenu.bind_entry(pairing)
+-	pairing.pressed.connect(_open_pairing.bind(pairing))
+-
+ 	var load_button := Button.new()
+ 	load_button.name = "Load"
+ 	load_button.text = "读取存档"
+@@ -274,7 +269,7 @@ func _add_profile_switch(profile: Build.Progress) -> void:
+ 	button.position = Vector2(482,29)
+ 	button.size = Vector2(222,52)
+ 	profile_level = profile.level
+-	button.visible = Slots.Session.current != null
++	button.tooltip_text = "切换档案与存档位"
+ 	button.add_theme_font_override("font",$Menu/Location.get_theme_font("font"))
+ 	button.add_theme_font_size_override("font_size",20)
+ 	_style_button(button,false)
+@@ -519,7 +514,11 @@ func _fit_captions() -> void:
+ 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+ 		label.size.y = 177 if label == $Menu/TitleTop else (207 if label == $Menu/TitleBottom else 36)
+ 	$Menu.queue_redraw()
+-	$Menu/Profile.text = "%s    Lv.%d" % [Build.Progress.active_name(),profile_level]
++	if Slots.Session.current:
++		$Menu/Profile.text = "%s    Lv.%d" % [Build.Progress.active_name(),profile_level]
++		$Menu/Profile.tooltip_text = tr(Build.Progress.slot_name(Build.Progress.active_slot)) + " · 切换存档"
++	else:
++		$Menu/Profile.text = "切换档案"
+ 	# Fit from the original row on every language change, never from the previous locale.
+ 	var row: Rect2 = $Menu/Actions.get_rect()
+ 	var load_button: Button = $Menu/Load
+@@ -607,12 +606,6 @@ func _add_compat_switch() -> void:
+ 	utility_controls.append(button)
+ 	button.visible = back_button.visible
+ 
+-func _open_pairing(origin: Button) -> void:
+-	$Menu.hide()
+-	var menu := DeviceMenu.new()
+-	menu.closed.connect(func(): $Menu.show(); origin.grab_focus())
+-	add_child(menu)
+-
+ func _open_audio(origin: Button) -> void:
+ 	$Menu.hide()
+ 	var menu := AudioMenu.new()
+@@ -695,8 +688,7 @@ func _style_button(button: Button, primary: bool) -> void:
+ func _layout_corners() -> void:
+ 	var origin: Vector2 = $Menu.position
+ 	var top_right := Vector2(size.x-30,30) - origin
+-	$Menu/DevicePair.position = top_right - Vector2($Menu/DevicePair.size.x,0)
+-	$Menu/HealthMode.position = top_right - Vector2($Menu/HealthMode.size.x,-$Menu/DevicePair.size.y-10)
++	$Menu/HealthMode.position = top_right - Vector2($Menu/HealthMode.size.x,0)
+ 	var footer := Vector2(30,size.y-70) - origin
+ 	$Menu/Credits.position = footer
+ 	$Menu/Language.position = footer + Vector2($Menu/Credits.size.x+12,0)
+diff --git a/factory/worn_grid.gd b/factory/worn_grid.gd
+index 9761ff3..63e5db6 100644
+--- a/factory/worn_grid.gd
++++ b/factory/worn_grid.gd
+@@ -31,6 +31,7 @@ var worn_count := 0
+ var _bands: Array[Rect2] = []
+ var _columns := 1
+ var expanded := false
++var horizontal := false
+ var diagram_bounds := Rect2()
+ var selection_phase := 1.0
+ var _contact_marks: Dictionary[StringName, Vector2i]:
+@@ -69,7 +70,7 @@ func _button(slot: StringName) -> Button:
+ 	return button
+ 
+ func icon_mode() -> bool:
+-	return not expanded and _columns > 1
++	return not expanded and (_columns > 1 or horizontal)
+ 
+ func _preview(slot: StringName) -> void:
+ 	hint.text = sheet.names_by_point[slot] if slot != &"" and icon_mode() else ""
+@@ -105,6 +106,15 @@ func set_expanded(value: bool) -> void:
+ 	_columns_for_load()
+ 	_arrange()
+ 
++func set_horizontal(value: bool) -> void:
++	if horizontal == value: return
++	horizontal = value
++	hint.text = ""
++	if not horizontal:
++		for slot in slots:
++			buttons[slot].visible = true
++	_arrange()
++
+ func _columns_for_load() -> void:
+ 	# Stable while selecting. The action count never changes a shortcut's location.
+ 	_columns = 1 if slots.size() <= (7 if expanded else 6) else 2
+@@ -132,6 +142,9 @@ func _arrange() -> void:
+ 	queue_redraw()
+ 	if slots.is_empty() or size.x <= Gutter: return
+ 	diagram_bounds = Rect2()
++	if horizontal and not expanded:
++		_arrange_horizontal()
++		return
+ 	if slots.size() <= (5 if expanded else 3) and size.y >= 220:
+ 		_arrange_diagram()
+ 		return
+@@ -162,6 +175,83 @@ func _arrange() -> void:
+ 		_bands[region] = Rect2(0,top,Gutter-5,y-top-gap)
+ 		y += 4
+ 
++# Bottom-bar form: keep the group marks and show as many worn items as fit at
++# the official compact icon size. The rest stay available through 详情.
++func _arrange_horizontal() -> void:
++	if slots.is_empty() or size.x <= 0.0: return
++	var glyph := 26.0
++	var gap := Gap
++	# Prefer showing every worn item at a readable size (42 matches the official
++	# sidebar icon). If they cannot fit, keep the readable size and draw only
++	# the items that fit; the body sheet still lists every worn site.
++	var edge := 0.0
++	for candidate_gap in [Gap, 3.0, 2.0]:
++		for candidate in range(58, 41, -1):
++			if _horizontal_flow(float(candidate), candidate_gap, glyph, false):
++				edge = float(candidate)
++				gap = candidate_gap
++				break
++		if edge > 0.0: break
++	var show_all := edge > 0.0
++	if not show_all:
++		edge = 42.0
++		gap = Gap
++	for slot in slots:
++		buttons[slot].visible = true
++	_horizontal_flow(edge, gap, glyph, true)
++	# Hide whatever no longer fits inside the strip.
++	var limit := size.y + 1.0
++	var extent := 0.0
++	for region in _groups.size():
++		var group: Array = _groups[region]
++		if group.is_empty():
++			continue
++		var shown := false
++		for slot in group:
++			var row: Button = buttons[slot]
++			if row.position.y + row.size.y > limit:
++				row.visible = false
++			else:
++				shown = true
++				extent = maxf(extent, row.position.y + row.size.y)
++		if not shown:
++			_bands[region] = Rect2()
++		else:
++			extent = maxf(extent, _bands[region].end.y)
++	var shift := floorf(maxf(0.0, size.y - extent) * 0.5)
++	if shift > 0.0:
++		for slot in slots:
++			if buttons[slot].visible:
++				buttons[slot].position.y += shift
++		for i in _bands.size():
++			if not _bands[i].has_area():
++				continue
++			_bands[i].position.y += shift
++
++func _horizontal_flow(edge: float, gap: float, glyph: float, place: bool) -> bool:
++	var x := 0.0
++	var y := 0.0
++	for region in _groups.size():
++		var group: Array = _groups[region]
++		if group.is_empty(): continue
++		if x > 0.0 and x + glyph + gap + edge > size.x:
++			x = 0.0
++			y += edge + gap
++		if place:
++			_bands[region] = Rect2(x, y, glyph, edge)
++		x += glyph + gap
++		for slot in group:
++			if x + edge > size.x:
++				x = 0.0
++				y += edge + gap
++			if place:
++				var row: Button = buttons[slot]
++				row.position = Vector2(x, y)
++				row.size = Vector2(edge, edge)
++			x += edge + gap
++		x += Gap
++	return y + edge <= size.y + 1.0 and edge <= size.x and glyph + gap + edge <= size.x
++
+ func _pin(slot: StringName) -> Vector2:
+ 	return Diagram.pin(slot, sheet.body.binding_at(slot))
+ 
+@@ -213,7 +303,7 @@ func _draw() -> void:
+ 		_draw_diagram()
+ 		return
+ 	for i in _groups.size():
+-		if _groups[i].is_empty(): continue
++		if _groups[i].is_empty() or not _bands[i].has_area(): continue
+ 		var band := _bands[i]
+ 		var hue: Color = GroupColors[i]
+ 		draw_rect(band,Color(hue,.12))
+diff --git a/mods/k9/distribution.gd b/mods/k9/distribution.gd
+index c5ed80d..c91779c 100644
+--- a/mods/k9/distribution.gd
++++ b/mods/k9/distribution.gd
+@@ -13,7 +13,55 @@ const ENTRY := &"k9.set"
+ 
+ # The title preview passes the draft, before RunState installs it. Scope the
+ # draft modifiers to this synchronous call and keep the live counters intact.
++# Plan both accessories in order. An existing tail does not consume another
++# slot, and an occupied egg slot must never be confused with the next free one.
++static func _accessory_slots(body, slots: Array) -> void:
++	if not body.is_worn(&"eyes"): slots.append(&"eyes")
++	if body.blocked_by_chastity(&"anus_inner"): return
++	var needs_tail := true
++	for point in body.egg_slots():
++		if body.binding_at(point).kind == B.Kind.K9_TAIL: needs_tail = false
++	var count := int(needs_tail)
++	if body.egg_slots(&"vagina_inner").is_empty() and not body.is_worn(&"vagina_inner"):
++		count += 1
++	for point in B.EGG_SLOTS:
++		if count == 0: break
++		if not body.is_worn(point):
++			slots.append(point)
++			count -= 1
++
++static func _gag_slots(body, slots: Array) -> void:
++	slots.append(&"mouth")
++	for point in [B.PLUG_CORE, B.MUZZLE]:
++		if body.is_worn(point): slots.append(point)
++
++static func _opening_blocked(rules, body, rng: RandomNumberGenerator) -> bool:
++	if body.block_new_bindings: return true
++	if not is_instance_valid(body.cosmetic_block_source): return false
++	var slots := [FRONT, HIND]
++	_gag_slots(body, slots)
++	_accessory_slots(body, slots)
++	if rules.order.has("heels"): slots.append_array([&"footwear", &"sole", &"toes"])
++	if body.appearance_blocked(slots): return true
++	# Extra starting pieces are random. Use the same clean model as the title
++	# preview and a private RNG so a refusal never advances the live stream.
++	if rules.order.get("extra", 0) > 0:
++		var model = body.get_script().new()
++		model.primary_family = body.primary_family
++		var roll := RandomNumberGenerator.new()
++		roll.seed = rng.seed
++		roll.state = rng.state
++		_issue_opening(rules, model, roll)
++		var blocked: bool = body.appearance_blocked(model._worn.keys())
++		model.free()
++		return blocked
++	return false
++
+ static func opening(rules, body, rng: RandomNumberGenerator) -> void:
++	if not _opening_blocked(rules, body, rng):
++		_issue_opening(rules, body, rng)
++
++static func _issue_opening(rules, body, rng: RandomNumberGenerator) -> void:
+ 	var selection: Dictionary = rules.order
+ 	var mode: int = selection[K.KEY]
+ 	var previous := Terms.active
+@@ -57,14 +105,51 @@ static func eligible(body, alert: int) -> bool:
+ 	return (not ARMS.any(body.is_worn) or not A.LEGS.any(body.is_worn)
+ 		or (ARMS.all(body.is_worn) and A.LEGS.all(body.is_worn)))
+ 
++static func _front_slots(full: bool) -> Array:
++	var slots := [FRONT] + B.Upper.SHOULDERS + B.Upper.INNER_SHOULDERS.values() + B.SLEEVE_BANDS.keys() + A.HAND
++	if full: slots.append_array(ARMS)
++	return slots
++
+ static func _clear_front(body, full: bool) -> void:
+ 	# A prayer sleeve can carry a liner. Remove the whole conflicting stack.
+ 	body.erase_upper_rope(true)
+-	body.erase_equipment(FRONT)
+-	for slot in B.Upper.SHOULDERS + B.Upper.INNER_SHOULDERS.values() + B.SLEEVE_BANDS.keys() + A.HAND:
++	for slot in _front_slots(full):
+ 		body.erase_equipment(slot)
+-	if full:
+-		for slot in ARMS: body.erase_equipment(slot)
++
++static func _replace_paw(body, slot: StringName, plus: bool) -> bool:
++	var existing = body.binding_at(slot)
++	return not existing or existing.k9_spec.is_empty() or (plus and existing.k9_spec != C.PLUS)
++
++static func _replace_gag(body) -> bool:
++	var current = body.binding_at(&"mouth")
++	return not (current and current.dildo_gag and current.trait_of("ball"))
++
++# Check the entire batch before the first removal, signal, or random draw.
++# A custody upgrade may remove a suit before entering fit().
++static func _fit_blocked(body, custody: bool, plus: bool) -> bool:
++	if body.block_new_bindings: return true
++	if not is_instance_valid(body.cosmetic_block_source): return false
++	var slots := []
++	if custody and body.is_worn(B.SUIT_FRONT): slots.append(B.SUIT_FRONT)
++	var first := not A.present(body)
++	var front := not A.front(body)
++	if (front or plus) and _replace_paw(body, FRONT, plus):
++		slots.append_array(_front_slots(not has_paw(body)))
++		for point in body._worn:
++			var piece = body.binding_at(point)
++			if piece.upper_rope or piece.is_chest_rope: slots.append(point)
++		var hook = body.binding_at(B.BEADS)
++		if hook and hook.kind == B.Kind.ANAL_HOOK:
++			for wrist in [&"wrist", B.Upper.WRIST_SLOT]:
++				if body.hook_anchor(wrist, body.binding_at(wrist)):
++					slots.append(B.BEADS)
++					break
++	if (first or custody or not front) and _replace_paw(body, HIND, plus):
++		slots.append_array(A.LEGS)
++		if body.is_worn(B.WAND): slots.append(B.WAND)
++	if first and _replace_gag(body): _gag_slots(body, slots)
++	_accessory_slots(body, slots)
++	return body.appearance_blocked(slots)
+ 
+ static func _fit_paw(body, front: bool, alert: int, full: bool, plus: bool) -> StringName:
+ 	var slot := FRONT if front else HIND
+@@ -88,6 +173,7 @@ static func fit(body, rules, rng: RandomNumberGenerator, custody := false, plus
+ 	if rules.value >= 100 and not (custody and plus and Terms.rank(K.KEY) == 3): return &""
+ 	if not custody and not has_paw(body) and not eligible(body,rules.value): return &""
+ 	var first := not A.present(body)
++	if _fit_blocked(body, custody, plus): return &""
+ 	var full := first or custody
+ 	var front := not A.front(body)
+ 	var added := &""
+@@ -111,26 +197,49 @@ static func _remove_k9(body) -> void:
+ 		if item and item.trait_of("k9"): body.erase_equipment(slot)
+ 	body.settle_equipment()
+ 
++# Plan the suit transition before any paw, tail, ankle or suit is removed.
++static func _suit_blocked(body, iron: bool, retire: bool) -> bool:
++	var slots := []
++	if retire:
++		for point in [FRONT,HIND] + B.EGG_SLOTS:
++			var piece = body.binding_at(point)
++			if piece and piece.trait_of("k9"): slots.append(point)
++		if body.is_worn(HIND) and HIND in slots and body.is_worn(B.WAND):
++			slots.append(B.WAND)
++	if not body.is_worn(B.SUIT_FRONT) or (iron and not body.sealed_suit):
++		slots.append(B.SUIT_FRONT)
++		if body.wearing_stocks: slots.append(&"ankle")
++		if body.upper_rope and body.upper_back_method not in [-1, B.Upper.Back.STRAIGHT] and not body.wearing_prayer_bag():
++			for point in body._worn:
++				if body.binding_at(point).upper_rope: slots.append(point)
++	return body.appearance_blocked(slots)
++
+ # Called after the custody alert increase, before constructing the fitting queue.
+-static func prepare_custody(body, rules, rng: RandomNumberGenerator, iron: bool) -> void:
++static func prepare_custody(body, rules, rng: RandomNumberGenerator, iron: bool) -> bool:
+ 	var mode := Terms.rank(K.KEY)
+-	if body.miracle_rank >= 2: return
++	if body.miracle_rank >= 2: return true
+ 	if mode and rules.value == 100 and not (iron and mode == 3):
++		if _suit_blocked(body, iron, true): return false
+ 		if A.present(body): _remove_k9(body)
+ 		if not iron and not body.is_worn(B.SUIT_FRONT):
+ 			if body.wearing_stocks: body.remove_binding(&"ankle")
+ 			if not body.can_wear_suit() and body.upper_rope:
+ 				body.straighten_upper_rope()
+ 	elif mode == 3 and rules.value >= 50:
++		if _fit_blocked(body, true, iron): return false
+ 		if body.is_worn(B.SUIT_FRONT): body.remove_binding(B.SUIT_FRONT)
+ 		fit(body,rules,rng,true,iron)
+-		return
++		return true
+ 	elif mode and A.front(body) != A.hind(body):
++		if _fit_blocked(body, false, false): return false
+ 		fit(body,rules,rng)
++	elif mode and iron and not A.present(body) and _suit_blocked(body, true, false):
++		return false
+ 	if iron: body.fit_iron_suit()
++	return true
+ 
+ static func custody_slots(body, rules, rng: RandomNumberGenerator, iron: bool) -> Array:
+-	prepare_custody(body,rules,rng,iron)
++	if not prepare_custody(body,rules,rng,iron): return []
+ 	var slots: Array = rules.uniform_slots(body,rng,true)
+ 	if A.present(body):
+ 		slots = slots.filter(func(point): return not A.blocks(body,point))
+diff --git a/mods/k9/portrait_rules.gd b/mods/k9/portrait_rules.gd
+index 2b1dcd5..22b7fb8 100644
+--- a/mods/k9/portrait_rules.gd
++++ b/mods/k9/portrait_rules.gd
+@@ -11,7 +11,9 @@ static func paw(item) -> String:
+ 	return Specs.get(item.k9_spec, "—") + (" · 锁" if item.has_lock else "")
+ 
+ static func resolve(actor, rear: bool, ending: bool) -> Dictionary:
+-	var b = actor.body
++	# Moonlight mod: appearance-layer K9 drives the portrait too (the pure twin's
++	# K9 set), while real-layer K9 keeps resolving against the real body.
++	var b = actor.k9_portrait_body() if actor.has_method("k9_portrait_body") else actor.body
+ 	if not A.active(b): return {}
+ 	var f = b.binding_at(&"armbinder") if A.front(b) else null
+ 	var h = b.binding_at(&"thigh_root") if A.hind(b) else null
+diff --git a/player/body_parts.gd b/player/body_parts.gd
+index d4b3eb7..ae44bca 100644
+--- a/player/body_parts.gd
++++ b/player/body_parts.gd
+@@ -6,6 +6,27 @@ const Terms := preload("res://factory/terms.gd")
+ 
+ const BuildMode := preload("res://factory/build_mode.gd")
+ 
++# Cosmetic showcase twin: every restraint kind/material may be fitted for display only.
++var free_kinds := false
++# Strict appearance mode: while the display twin is showing, gameplay must not add
++# to or overwrite the real body's restraints. Removal and save/inspection restore
++# keep working, and the appearance panel releases the real body on「解除所有拘束」.
++var block_new_bindings := false
++# Slot-level appearance shield used by the pure-cosmetic workshop edition.
++# Set to Player.cosmetic_body while pure appearance is active. Every application
++# below checks the slots it is about to write (and any slots it would clear as
++# part of the same fitting); if any of those slots is occupied in the twin, the
++# whole application is refused. Slots the twin does not occupy pass through.
++var cosmetic_block_source = null
++# Moonlight mod: while pure-appearance K9 is worn on the twin, the real body also
++# follows K9's "no full-body suit while K9 is present" rule. Only the suit and
++# iron-suit checks consult this; item contact and hand capacity do not.
++var k9_block_source = null
++
++func _k9_present() -> bool:
++	if K9.present(self): return true
++	return k9_block_source != null and is_instance_valid(k9_block_source) and K9.present(k9_block_source)
++
+ const Contact := preload("res://player/body_contact.gd")
+ const Binding := preload("res://player/restraint.gd")
+ const Upper := Binding.Upper
+@@ -129,6 +150,14 @@ func egg_slots(site := &"") -> Array[StringName]:
+ 
+ # Slot identity stays fixed when another unit is removed. The belt owns the outer sites.
+ func equip_egg(site: StringName, alert_tier := -1, controlled := false) -> StringName:
++	# Target is the real body's first free egg slot. Only that slot decides
++	# whether the slot-level appearance shield intercepts this fitting.
++	var egg_target := &""
++	for point in Binding.EGG_SLOTS:
++		if not is_worn(point):
++			egg_target = point
++			break
++	if egg_target == &"" or appearance_blocked([egg_target]): return &""
+ 	if not controlled and blocked_by_chastity(site): return &""
+ 	if covered_by_suit(site) or not Binding.EGG_SITES.has(site): return &""
+ 	for point: StringName in Binding.EGG_SLOTS:
+@@ -156,6 +185,7 @@ func _anchor_damage(slot: StringName, item: Binding, loss: float) -> void:
+ 		bead_pulses.emit(0, _pulse_damage(hook))
+ 
+ func equip_beads(level := 3, controlled := false, kind := Binding.Kind.BEADS) -> bool:
++	if appearance_blocked([Binding.BEADS]): return false
+ 	if not Binding.Traits.of(kind, "pull_out") or (kind == Binding.Kind.ANAL_HOOK and not has_hook_anchor()): return false
+ 	if not controlled and blocked_by_chastity(Binding.BEADS): return false
+ 	if level not in Binding.BEAD_SIZES: return false
+@@ -205,6 +235,7 @@ func pull_beads(damage: float, manual := false) -> bool:
+ 
+ func equip_insert(alert_tier := -1, controlled := false, kind: int = Binding.Kind.INSERT_WAND) -> bool:
+ 	if not Binding.Traits.of(kind, "insert_pulse"): return false
++	if appearance_blocked([Binding.INSERT]): return false
+ 	if not controlled and blocked_by_chastity(Binding.INSERT): return false
+ 	if is_worn(Binding.INSERT) or covered_by_suit(Binding.INSERT): return false
+ 	var device := Binding.new(kind)
+@@ -213,6 +244,9 @@ func equip_insert(alert_tier := -1, controlled := false, kind: int = Binding.Kin
+ 
+ func equip_wand(alert_tier := -1, level := 0, controlled := false) -> bool:
+ 	if miracle_rank >= 2: return false
++	if appearance_blocked([Binding.WAND]): return false
++	# equip_wand auto-wears a garter when the thigh root is empty.
++	if not is_worn(&"thigh_root") and appearance_blocked([&"thigh_root"]): return false
+ 	if not controlled and blocked_by_chastity(Binding.WAND): return false
+ 	if is_worn(Binding.WAND) or covered_for_tools(&"thigh_root"): return false
+ 	var tier := motor_tier(alert_tier)
+@@ -271,6 +305,7 @@ func can_wear_garter() -> bool:
+ 	return not is_worn(&"thigh_root") and (miracle_rank > 0 or not covered_for_tools(&"thigh_root"))
+ 
+ func wear_garter(alert_tier := -1) -> bool:
++	if appearance_blocked([&"thigh_root"]): return false
+ 	if not can_wear_garter(): return false
+ 	return commit_binding(&"thigh_root", Binding.new(Binding.Kind.GARTER,clampi(motor_tier(alert_tier)+1,2,4)))
+ 
+@@ -529,6 +564,49 @@ func _init() -> void:
+ 	slot_names[&"armbinder"] = "双臂"
+ 	slot_names[Binding.SUIT_BACK] = "背部"
+ 
++func appearance_blocked(slots: Array) -> bool:
++	if block_new_bindings:
++		return true
++	if cosmetic_block_source == null or not is_instance_valid(cosmetic_block_source):
++		return false
++	var w = cosmetic_block_source.get("_worn")
++	if not (w is Dictionary) or (w as Dictionary).is_empty():
++		return false
++	for s in slots:
++		if (w as Dictionary).has(StringName(s)):
++			return true
++	return false
++
++func _binding_touch_slots(slot: StringName, desired: int) -> Array:
++	# The real slots one fitting would write or clear. Used only for the
++	# pure-appearance shield; normal gameplay never calls this.
++	var out: Array = [slot]
++	var kind := desired as Binding.Kind
++	if Binding.Traits.of(kind, "full_suit"):
++		out.append(Binding.SUIT_BACK)
++	elif kind == Binding.Kind.JACKET:
++		out.append_array(ARM_COVERAGE)
++		out.append_array(SHOULDERS)
++		out.append(Binding.JACKET_UPPER)
++		out.append(Binding.JACKET_WRIST)
++	elif Binding.Traits.of(kind, "sleeve"):
++		out.append(&"armbinder")
++		if Binding.Traits.of(kind, "sleeve") >= 2:
++			out.append_array(BAND_SITES.keys())
++			out.append_array(SHOULDERS)
++	elif kind == Binding.Kind.HIGH_HEELS:
++		out.append_array([&"toes", &"sole"])
++	elif Binding.Traits.of(kind, "plug_socket"):
++		out.append(Binding.PLUG_CORE)
++	elif Binding.Traits.of(kind, "crotch") or kind == Binding.Kind.CHASTITY_BELT:
++		var gear = Binding.new(kind).gear
++		if gear:
++			out.append_array(gear.covered)
++	elif Binding.Traits.of(kind, "nipple_ring") and is_worn(&"nipples"):
++		# _install_binding promotes the existing ring to the outer site.
++		out.append(&"nipples_outer")
++	return out
++
+ func has_bindings(except_garter := false) -> bool:
+ 	if except_garter:
+ 		return not miracle_rank and (_worn.size() > 1 or (_worn.size() == 1 and not wears_garter()))
+@@ -603,11 +681,12 @@ var wearing_stocks: bool:
+ 		return ankle != null and ankle.kind == Binding.Kind.ANKLE_STOCKS
+ 
+ func can_wear_suit() -> bool:
+-	if K9.present(self): return false
++	if _k9_present(): return false
+ 	return not wearing_stocks and (not upper_rope or upper_back_method in [-1, Upper.Back.STRAIGHT] or wearing_prayer_bag())
+ 
+ func fit_iron_suit() -> void:
+-	if K9.present(self): return
++	if appearance_blocked([Binding.SUIT_FRONT, Binding.SUIT_BACK]): return
++	if _k9_present(): return
+ 	if sealed_suit: return
+ 	if is_worn(Binding.SUIT_FRONT): remove_binding(Binding.SUIT_FRONT)
+ 	if wearing_stocks: remove_binding(&"ankle")
+@@ -848,6 +927,7 @@ func default_kind(slot: StringName) -> Binding.Kind:
+ 	return Binding.kind_for(slot, primary_family)
+ 
+ func allows_kind(kind: Binding.Kind) -> bool:
++	if free_kinds: return true
+ 	if at_home: return true
+ 	if Binding.Traits.of(kind, "k9"): return Terms.rank("k9_mode") > 0
+ 	if kind == Binding.Kind.PRAYER_BAG: return primary_family == Binding.Family.ROPE
+@@ -1175,6 +1255,7 @@ func fit_site(slot: StringName, ratio: float, keep_modifiers := false) -> void:
+ 	settle_equipment(false)
+ 
+ func set_sample_worn(slot: StringName, worn: bool, kind := -1, dildo_gag := false, advanced := belt_preset.black) -> void:
++	if block_new_bindings: return
+ 	if not BuildMode.allows_tools(): return
+ 	if not worn and kind == Binding.Kind.JACKET and wearing_jacket() and not covered_by_suit(slot):
+ 		erase_equipment(Binding.JACKET_UPPER)
+@@ -1227,6 +1308,7 @@ func can_refit_upper_rope(wrist_will_be_cuffed := false, sample := false) -> boo
+ 	return false
+ 
+ func refit_upper_rope(fit: float, sample := false, wrist_fit := 0.0, upgrade_to := 0) -> bool:
++	if block_new_bindings: return false
+ 	if not is_finite(fit) or fit <= 0.0 or fit > Binding.MAX_TIGHTEN_RATIO: return false
+ 	if upper_rope and upgrade_to > upper_rope.grade:
+ 		# The new set must fit without removing a separate wrist restraint or changing the pose.
+@@ -1243,6 +1325,10 @@ func equip_upper_rope(front: int, back: int, grade := 2, fit := 1.0, sample := f
+ 		return false
+ 	if not can_equip_upper_rope(back, sample, replace_wrist):
+ 		return false
++	# The fitting writes this exact piece set. Block only if the appearance twin
++	# occupies one of those slots; empty appearance slots let the rope through.
++	if appearance_blocked(Upper.slots_for(back, is_worn(&"armbinder"))):
++		return false
+ 	# Replace the whole set before settling and emitting notices.
+ 	erase_upper_rope()
+ 	_fit_upper_rope(Upper.new(front, back, grade), fit, true, wrist_fit)
+@@ -1257,7 +1343,9 @@ func can_set_sample_upper_piece(slot: StringName, worn: bool) -> bool:
+ 	return slot != Upper.WRIST_SLOT or _wrist_accepts_rope()
+ 
+ func set_sample_upper_piece(slot: StringName, worn: bool) -> bool:
++	if block_new_bindings: return false
+ 	if not can_set_sample_upper_piece(slot, worn): return false
++	if worn and appearance_blocked([slot]): return false
+ 	if not worn: return remove_binding(slot)
+ 	return commit_binding(slot, _upper_piece(upper_rope, 1.0))
+ 
+@@ -1297,7 +1385,7 @@ func erase_upper_rope(announce := false) -> void:
+ 				announce = false
+ 
+ func remove_upper_rope() -> bool:
+-	if is_worn(Binding.SUIT_FRONT) or is_worn(&"armbinder") or not BuildMode.allows_tools() or not upper_rope: return false
++	if is_worn(Binding.SUIT_FRONT) or is_worn(&"armbinder") or (not BuildMode.allows_tools() and not free_kinds) or not upper_rope: return false
+ 	erase_upper_rope(true)
+ 	settle_equipment()
+ 	return true
+@@ -1311,8 +1399,12 @@ func equip_binding(slot: StringName, kind := -1, dildo_gag := false, locked := f
+ 	if slot in Binding.TAPE_SLOTS:
+ 		var tape_kind := default_kind(slot)
+ 		if kind not in [-1, tape_kind] or dildo_gag or not can_equip_tape(tape_kind): return
++		# TAPE_SEPARATE writes both hand sites; TAPE_TOGETHER writes the outer site.
++		var tape_targets: Array = (Binding.TAPE_HANDS.duplicate() as Array) if tape_kind == Binding.Kind.TAPE_SEPARATE else [Binding.TAPE_OUTER]
++		if appearance_blocked(tape_targets): return
+ 		# Publish one equipment change after both hands have been wrapped.
+ 		var first := Binding.TAPE_HANDS[0] if tape_kind == Binding.Kind.TAPE_SEPARATE else Binding.TAPE_OUTER
++		if appearance_blocked(Binding.TAPE_HANDS if tape_kind == Binding.Kind.TAPE_SEPARATE else [first]): return
+ 		var tape := Binding.new(tape_kind)
+ 		if fit > 0.0: tape.set_fit(fit)
+ 		if tape_kind == Binding.Kind.TAPE_SEPARATE:
+@@ -1343,11 +1435,15 @@ func equip_binding(slot: StringName, kind := -1, dildo_gag := false, locked := f
+ 	if current and current.kind != Binding.Kind.GARTER and kind == -1 and fit <= 0.0:
+ 		return
+ 	var desired := default_kind(slot) if kind == -1 else kind as Binding.Kind
+-	if (not (controlled and slot==Binding.SUIT_FRONT and desired==Binding.Kind.LATEX_SUIT_II) and not sample_kinds(slot).has(desired)) or (dildo_gag and not Binding.Traits.row(desired).has("dildo_name")):
++	if (not (controlled and slot==Binding.SUIT_FRONT and desired==Binding.Kind.LATEX_SUIT_II) and not free_kinds and not sample_kinds(slot).has(desired)) or (dildo_gag and not Binding.Traits.row(desired).has("dildo_name")):
+ 		return
+ 	# Only a manual whitebox fitting may cross the run's material boundary.
+ 	if not allows_kind(desired) and not (sample and BuildMode.allows_tools()):
+ 		return
++	# Pure-appearance shield: check every real slot this fitting would write
++	# (and slots it would clear as part of the fitting set) before touching state.
++	if appearance_blocked(_binding_touch_slots(slot, desired)):
++		return
+ 	if desired == Binding.Kind.JACKET and upper_rope: return
+ 	if slot == Binding.JACKET_WRIST and wearing_jacket() and desired != Binding.Kind.JACKET:
+ 		if fit <= 0.0 and not sample: return
+@@ -1429,6 +1525,7 @@ func _wear_new(slot: StringName, item: Binding) -> bool:
+ 
+ # Wear a prepared piece and settle.
+ func commit_binding(slot: StringName, item: Binding) -> bool:
++	if appearance_blocked(_binding_touch_slots(slot, item.kind)): return false
+ 	if not _wear_new(slot, item):
+ 		return false
+ 	# Controlled fittings publish the final locked assembly without exposing an empty slot.
+diff --git a/player/escape_progress.gd b/player/escape_progress.gd
+index 43070b0..03038ca 100644
+--- a/player/escape_progress.gd
++++ b/player/escape_progress.gd
+@@ -467,7 +467,7 @@ static func config_problem(cfg: ConfigFile, repair_wallet := false) -> String:
+ # and the warehouse's unknown-items pack. Values are counts.
+ static func compat_report(cfg: ConfigFile) -> Dictionary:
+ 	var report := {"stock": {}, "history": {}, "tapes": {}}
+-	var archive = cfg.get_value("escape", "archive", null)
++	var archive = cfg.get_value("escape", "archive", {})
+ 	if archive is Dictionary:
+ 		var stock = archive.get("stock", {})
+ 		if stock is Dictionary:
+@@ -738,3 +738,15 @@ func _config(next := archive, totals := tapes, target := credit, awards := _awar
+ 	config.set_value("escape","settlements",records)
+ 	_ledger.stamp(config,next.coins,records)
+ 	return config
++
++# A workshop adjustment is an exact amount, independent of reward multipliers.
++# Use the normal revision check and write the owning session only.
++func workshop_coins(amount: int) -> bool:
++	if amount < 0 or not readable: return false
++	check_balance()
++	var next := archive.duplicate(true)
++	next.coins = amount
++	if not _persist(next,tapes,credit,_awards,_tape_awards,_settlements): return false
++	archive = next
++	_ledger.remember(amount)
++	return true
+diff --git a/player/inventory.gd b/player/inventory.gd
+index c6fb0ec..6dc89fe 100644
+--- a/player/inventory.gd
++++ b/player/inventory.gd
+@@ -23,7 +23,9 @@ var hand_capacity := 2
+ var handle_slot := -1
+ var _contents: Array[Item] = []
+ const BASE_POCKETS := 2
+-const MAX_POCKETS := BASE_POCKETS + 2
++const MAX_POCKETS := 8
++# The original four pockets stay in the lower row; four new ones are shown above.
++const POCKET_TOP_START := Slot.FEET + 1 + 4
+ # Thigh indices stay fixed even when the active pocket row is shorter.
+ const THIGH_START := Slot.FEET + 1 + MAX_POCKETS
+ var pockets: Array[Item] = []
+@@ -35,6 +37,11 @@ var can_access_pocket: Callable
+ static func pocket_capacity(magic: int) -> int:
+ 	return BASE_POCKETS + int(magic >= 5) + int(magic >= 10)
+ 
++# Modded in-run backpack: 8 slots unlock at magic proficiency 5 (all-or-nothing).
++# Keep pocket_capacity() above for the official out-of-run depot/packing capacity.
++static func backpack_capacity(_magic: int) -> int:
++	return MAX_POCKETS
++
+ static func is_thigh(slot: int) -> bool:
+ 	return slot == THIGH_START or slot == THIGH_START + 1
+ 
+@@ -123,7 +130,7 @@ func move_pocket_item(source: int, destination: int, height_at: int) -> void:
+ 
+ func _init() -> void:
+ 	_contents.resize(Slot.size())
+-	pockets.resize(BASE_POCKETS)
++	pockets.resize(MAX_POCKETS)
+ 
+ func select(slot: Slot) -> void:
+ 	if slot != selected and slot_enabled(slot):
+diff --git a/player/player.gd b/player/player.gd
+index 1db88a6..88a5b69 100644
+--- a/player/player.gd
++++ b/player/player.gd
+@@ -377,12 +377,14 @@ const SPRINT_EXTRA_DRAIN := 8.0
+ var magic_proficiency: int:
+ 	get: return build.points.z + (3 if miracle_time > 0 else 0)
+ 	set(value):
+-		var count := Inventory.pocket_capacity(value)
++		var was_open := magic_proficiency >= 5
++		var count := Inventory.backpack_capacity(value)
+ 		for i in range(count, inventory.pockets.size()):
+ 			if inventory.pockets[i]: return
+ 		build.points.z = clampi(value, 0, 10)
+ 		if count != inventory.pockets.size():
+ 			inventory.pockets.resize(count)
++		if was_open != (magic_proficiency >= 5):
+ 			inventory.changed.emit()
+ @export var speed := 64.0
+ var strength: int:
+@@ -399,6 +401,8 @@ var dexterity: int:
+ @export_range(30.0, 720.0, 5.0, "suffix:°/s") var turn_speed_degrees := 330.0
+ @onready var marker: Footprint = $Marker
+ @onready var body: Body = $BodyParts
++var cosmetic_body: Body
++var cosmetic_ui: Node
+ @onready var escape := EscapeActions.new(self, body)
+ const Techniques := preload("res://player/techniques.gd")
+ @onready var techniques := Techniques.new(self)
+@@ -459,7 +463,7 @@ var k9_prone: bool:
+ 	set(value): set_meta(&"k9_prone", value)
+ 
+ func k9_lie_down() -> void:
+-	if not Body.K9.can_lie_down(self): return
++	if not k9_can_lie_down(): return
+ 	var at := _posture_center(Posture.SUPINE, marker.global_rotation)
+ 	if at == Vector2.INF:
+ 		action_reported.emit("空间不足，无法趴下", &"blocked")
+@@ -515,7 +519,7 @@ var pointer_steering := false
+ var posture_just_changed := false
+ 
+ func _enter_tree() -> void:
+-	inventory.pockets.resize(Inventory.pocket_capacity(magic_proficiency))
++	inventory.pockets.resize(Inventory.backpack_capacity(magic_proficiency))
+ 	if build.skills.has(&"firearms"):
+ 		debug_all_spells = false
+ 		build.trim_spells()
+@@ -570,6 +574,76 @@ func _ready() -> void:
+ 	if Terms.rank("k9_mode"): add_child(preload("res://mods/k9/ending.gd").new())
+ 	body.binding_notice.connect(_collar_notice)
+ 	_equipment_changed()
++	cosmetic_body = Body.new()
++	cosmetic_body.name = "CosmeticBody"
++	cosmetic_body.free_kinds = true
++	add_child(cosmetic_body)
++	cosmetic_body.primary_family = body.primary_family
++	cosmetic_ui = preload("res://factory/cosmetic_restraints.gd").new()
++	cosmetic_ui.name = "CosmeticRestraints"
++	add_child(cosmetic_ui)
++	cosmetic_body.equipment_changed.connect(_sync_k9_posture)
++	_sync_k9_posture.call_deferred()
++
++# The standing portrait renders this twin while any display-only restraint is shown.
++# Gameplay code keeps reading the real body, so these never reach a rule or a save.
++func view_body() -> Body:
++	# Mode 3 "真实附加拘束": the panel drives the real body, so keep the hidden
++	# cosmetic twin off-screen until the user switches back to an appearance mode.
++	if cosmetic_ui and cosmetic_ui.uses_real_body():
++		return body
++	if cosmetic_body and not cosmetic_body._worn.is_empty():
++		return cosmetic_body
++	return body
++
++# K9 worn on the pure-appearance twin makes the character really crawl: posture,
++# prone, falling and the K9 portrait follow the twin's K9 set just like a real
++# one. Only the posture-side rules are shared. The real body keeps its hand/foot
++# contact and hand capacity (hands and feet may still use items), and
++# movement_speed keeps reading the real body, so the K9 crawl divisor never
++# applies to appearance K9 (不减速).
++func appearance_k9_active() -> bool:
++	return (cosmetic_ui != null and cosmetic_body != null
++		and not cosmetic_ui.uses_real_body()
++		and bool(preload("res://factory/display_options.gd").k9_enabled)
++		and Body.K9.present(cosmetic_body))
++
++func k9_active() -> bool:
++	return Body.K9.active(body) or appearance_k9_active()
++
++func k9_no_feet() -> bool:
++	return Body.K9.no_feet(body) or (appearance_k9_active() and Body.K9.no_feet(cosmetic_body))
++
++# Used by the FREE_HANDS gate: K9 rules still count the front paw as bound even
++# though item use stays available on the real body.
++func k9_appearance_front() -> bool:
++	return appearance_k9_active() and Body.K9.front(cosmetic_body)
++
++func k9_can_lie_down() -> bool:
++	return (k9_active() and not k9_prone and not locked and not capture_arm
++		and posture_target < 0 and not step.active and not escape.target
++		and not (bed and bed.transferring))
++
++# The K9 portrait resolves against this body: the twin while appearance K9 is
++# shown, otherwise the real body (which may also carry real K9).
++func k9_portrait_body() -> Body:
++	if appearance_k9_active():
++		return cosmetic_body
++	return body
++
++# Body.K9.sync_posture, but posture flags also see appearance K9.
++func _sync_k9_posture() -> void:
++	if k9_prone and not k9_active():
++		k9_prone = false
++		posture_changed.emit(posture)
++	if not k9_no_feet():
++		return
++	if _pending_posture == Posture.STANDING:
++		_pending_posture = -1
++	if posture == Posture.STANDING or posture_target == Posture.STANDING:
++		_interrupt_movement()
++		if posture == Posture.STANDING:
++			apply_fitted_posture(Posture.SITTING, global_position)
+ 
+ func _has_restraint_expression() -> bool:
+ 	if body.miracle_rank: return false
+@@ -658,7 +732,7 @@ func _initial_slip() -> float:
+ 	return current_dexterity * Talents.Skills.SLIP_PER_DEX[build.skill(&"contortion")]
+ 
+ func _equipment_changed() -> void:
+-	Body.K9.sync_posture(self)
++	_sync_k9_posture()
+ 	# Equipment changes are announced after replacement, so a displaced garter
+ 	# can release its contents even if the new binding provides the same slots.
+ 	if body.wears_garter():
+@@ -1295,7 +1369,7 @@ func take_from_thigh(slot: int) -> bool:
+ 	return move_thigh(slot,Inventory.Slot.LEFT_HAND) or move_thigh(slot,Inventory.Slot.RIGHT_HAND)
+ 
+ func can_access_pocket(reserved_mana := 0) -> bool:
+-	return mana >= POCKET_COST + reserved_mana and not locked and posture_target < 0 and transfer_destination < 0 and recovery_stage() >= Recovery.ACTION
++	return magic_proficiency >= 5 and mana >= POCKET_COST + reserved_mana and not locked and posture_target < 0 and transfer_destination < 0 and recovery_stage() >= Recovery.ACTION
+ 
+ func can_move_pocket(source: int, destination: int, allow_swap := true) -> bool:
+ 	return can_access_pocket() and inventory.can_move_pocket_item(source,destination,allow_swap)
+@@ -1506,8 +1580,8 @@ func _heels_block_rising(target: Posture) -> bool:
+ 
+ func _posture_path(value: Posture) -> bool:
+ 	if k9_prone: return value == Posture.SUPINE
+-	if value == Posture.STANDING and Body.K9.no_feet(body): return false
+-	if posture == Posture.SITTING and value == Posture.CROUCHING and Body.K9.active(body): return true
++	if value == Posture.STANDING and k9_no_feet(): return false
++	if posture == Posture.SITTING and value == Posture.CROUCHING and k9_active(): return true
+ 	match posture:
+ 		Posture.STANDING: return value in [Posture.CROUCHING, Posture.SITTING]
+ 		Posture.CROUCHING: return value in [Posture.STANDING, Posture.SITTING]
+@@ -1576,7 +1650,7 @@ func set_posture(value: Posture, automatic := false, quick_rise := false) -> voi
+ 			k9_prone = false
+ 			posture_changed.emit(posture)
+ 		return
+-	if value == Posture.STANDING and Body.K9.no_feet(body):
++	if value == Posture.STANDING and k9_no_feet():
+ 		action_reported.emit("后爪套限制站立", &"blocked")
+ 		return
+ 	if not automatic and value == posture:
+@@ -1713,7 +1787,7 @@ func _fit_landing(pose: Posture) -> void:
+ 		apply_fitted_posture(pose, landing.origin)
+ 
+ func apply_fitted_posture(value: Posture, at: Vector2) -> void:
+-	if value == Posture.STANDING and Body.K9.no_feet(body): value = Posture.SITTING
++	if value == Posture.STANDING and k9_no_feet(): value = Posture.SITTING
+ 	if value != Posture.SUPINE and k9_prone: k9_prone = false
+ 	_travel_reported = false
+ 	if value != posture:
+@@ -1972,7 +2046,7 @@ func part_heights(part: StringName) -> int:
+ 
+ func _contact_heights(profile: StringName, pose: Posture = posture) -> int:
+ 	if Body.K9.contact_blocked(body, profile): return 0
+-	if pose == Posture.SUPINE and profile == &"mouth" and Body.K9.active(body): return supported_heights(Item.Height.LOW)
++	if pose == Posture.SUPINE and profile == &"mouth" and k9_active(): return supported_heights(Item.Height.LOW)
+ 	if on_stool and pose == Posture.SITTING:
+ 		var standing := Contact.heights(profile, Posture.STANDING, body.arm_grade, body.upper_back_method)
+ 		return Contact.MID if standing == Contact.HIGH else standing & ~Contact.HIGH
+@@ -2983,7 +3057,7 @@ func _land_fall(landing: Posture, trigger_equipment: bool, hook_broke := false)
+ 		var dropped := inventory.remove_at(slot)
+ 		if dropped:
+ 			fall_item_dropped.emit(dropped)
+-	var prone := Body.K9.active(body)
++	var prone := k9_active()
+ 	if prone: landing = Posture.SUPINE
+ 	if posture != landing:
+ 		_fit_landing(landing)
+diff --git a/player/talent_build.gd b/player/talent_build.gd
+index 5daa202..0e66d6d 100644
+--- a/player/talent_build.gd
++++ b/player/talent_build.gd
+@@ -82,7 +82,7 @@ const NAMES := ["力量", "灵巧", "法力"]
+ const NOTES := [
+ 	"力量提高近战和挣扎伤害，加快体力恢复。",
+ 	"灵巧越高，滑脱越早，换姿越快，越不容易摔倒。",
+-	"每点法力增加 1 个法术栏，加快咏唱。空间背包初始 2 格。"
++	"每点法力增加 1 个法术栏，加快咏唱。出发背包初始 2 格，局内法力达到 5 点开放 8 格。"
+ ]
+ const TRAITS := ["独力起身", "强力挣脱", "巧手", "稳步", "空间背包与瞬发", "精通咏唱"]
+ const MANA_PER_TRAIT := 1.5
+@@ -91,8 +91,8 @@ const DETAILS := [
+ 	"挣扎伤害 +50%。",
+ 	"撬锁工具的耐久上限 +1。仰躺时手能碰到脚掌和脚趾，日式后缚和后手观音缚除外。",
+ 	"基础移速 +20%。摔倒上限固定为 200，不受快感影响。仰躺时手还能碰到脚踝。",
+-	"空间背包 +1 格。每 5 秒回 %.1f 点魔力。魔法弹点按瞬发，长按蓄力。",
+-	"施法成功率 +30%%，咏唱时间 −20%%。空间背包 +1 格，每 5 秒额外回 %.1f 点魔力。"
++	"出发背包 +1 格。每 5 秒回 %.1f 点魔力。魔法弹点按瞬发，长按蓄力。",
++	"施法成功率 +30%%，咏唱时间 −20%%。出发背包 +1 格，每 5 秒额外回 %.1f 点魔力。"
+ ]
+ var points := Vector3i.ZERO
+ var sensitivity: Dictionary[StringName, int] = {}
+diff --git a/player/techniques.gd b/player/techniques.gd
+index 13bd27d..aecd66d 100644
+--- a/player/techniques.gd
++++ b/player/techniques.gd
+@@ -89,7 +89,7 @@ func _init(player: CharacterBody2D) -> void:
+ 	spread_state = _spread_rng.state
+ 
+ func allowed(move: Move) -> bool:
+-	if move == Move.KICK and actor.body.K9.no_feet(actor.body): return false
++	if move == Move.KICK and actor.k9_no_feet(): return false
+ 	if actor.posture == actor.Posture.SUPINE:
+ 		return false
+ 	if move == Move.PUNCH:

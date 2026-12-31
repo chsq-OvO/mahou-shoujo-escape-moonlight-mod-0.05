@@ -1,4 +1,4 @@
-// Convert GDRE-compressed .gdc files for 0.04 into the uncompressed
+// Convert GDRE-compressed .gdc files for 0.05fix into the uncompressed
 // Android export form: GDSC | version | decompressed_size=0 | raw bytecode.
 // Usage: node gdc_to_android.js <src_dir> <out_dir>
 const fs = require('fs');
@@ -8,20 +8,8 @@ const zlib = require('zlib');
 const srcDir = process.argv[2];
 const outDir = process.argv[3];
 if (!srcDir || !outDir) throw new Error('usage: node gdc_to_android.js <src_dir> <out_dir>');
-const expected = [
-  'archive_menu.gdc',
-  'body_parts.gdc', 'command_panel.gdc', 'cosmetic_restraints.gdc',
-  'console_util.gdc', 'foot_placement.gdc', 'hook_trial.gdc', 'inventory.gdc',
-  'inventory_bar.gdc', 'pause_menu.gdc', 'player.gdc', 'portrait_panel.gdc',
-  'save_slots.gdc', 'struggle_trial.gdc', 'talent_build.gdc', 'trainer.gdc',
-  'factory.gdc', 'title_screen.gdc', 'distribution.gdc',
-  'escape_progress.gdc', 'escape_report.gdc', 'run_state.gdc',
-  'save_menu.gdc', 'save_transfer_test.gdc', 'talent_menu.gdc',
-  'posture_controls.gdc', 'gate_rules.gdc', 'techniques.gdc', 'portrait_rules.gdc',
-  'spell_slot.gdc', 'magic_hud.gdc', 'worn_grid.gdc', 'display_options.gdc', 'audio_menu.gdc',
-];
-
-fs.rmSync(outDir, { recursive: true, force: true });
+const expected = fs.readdirSync(path.join(__dirname,'new_mod'), {recursive:true})
+  .filter(n => n.endsWith('.gd')).map(n => path.basename(n)+'c');
 fs.mkdirSync(outDir, { recursive: true });
 const actual = fs.readdirSync(srcDir).filter(n => n.endsWith('.gdc')).sort();
 if (JSON.stringify(actual) !== JSON.stringify([...expected].sort())) {
