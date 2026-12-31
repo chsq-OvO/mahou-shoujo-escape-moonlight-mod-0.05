@@ -159,7 +159,9 @@ func _ready() -> void:
 	moonlight_button.tooltip_text = "打开月光工坊：修改器 + 拘束工坊（触屏点这里；键盘 F8）"
 	_style_moonlight_entry(moonlight_button)
 	home.add_child(switch.overhead)
-	moonlight_button.visible = hud.factory != null
+	# Also shown in the residence: it is the same Player node and its console
+	# works there, while hud.factory is null outside the escape run.
+	moonlight_button.visible = hud.player != null
 	_bind_moonlight.call_deferred()
 	column.add_child(confirmation)
 	confirmation.hide()

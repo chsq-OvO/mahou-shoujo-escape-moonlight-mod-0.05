@@ -1151,7 +1151,7 @@ index 86b6679..973abeb 100644
  
  static func _slot_key_label(index: int) -> String:
 diff --git a/factory/pause_menu.gd b/factory/pause_menu.gd
-index 468c1b4..6e49492 100644
+index 468c1b4..ab3d72d 100644
 --- a/factory/pause_menu.gd
 +++ b/factory/pause_menu.gd
 @@ -8,7 +8,6 @@ const Night := preload("res://factory/night_ui.gd")
@@ -1189,7 +1189,7 @@ index 468c1b4..6e49492 100644
  	var audio := Button.new()
  	audio.name = "Audio"
  	_add_action(home, audio, "设置", _open_audio.bind(audio))
-@@ -147,12 +144,23 @@ func _ready() -> void:
+@@ -147,12 +144,25 @@ func _ready() -> void:
  	switch.wears_hat = hud.player.build.progress.wears_santa_hat
  	home.add_child(switch)
  	switch.overhead.custom_minimum_size.y = 56
@@ -1209,12 +1209,14 @@ index 468c1b4..6e49492 100644
 +	moonlight_button.tooltip_text = "打开月光工坊：修改器 + 拘束工坊（触屏点这里；键盘 F8）"
 +	_style_moonlight_entry(moonlight_button)
 +	home.add_child(switch.overhead)
-+	moonlight_button.visible = hud.factory != null
++	# Also shown in the residence: it is the same Player node and its console
++	# works there, while hud.factory is null outside the escape run.
++	moonlight_button.visible = hud.player != null
 +	_bind_moonlight.call_deferred()
  	column.add_child(confirmation)
  	confirmation.hide()
  	var consequence := Style.label("本局不结算",18,Night.Gold)
-@@ -195,6 +203,62 @@ func _add_action(parent: Container, button: Button, caption: String, action: Cal
+@@ -195,6 +205,62 @@ func _add_action(parent: Container, button: Button, caption: String, action: Cal
  	Device.bind_menu_accept(button)
  	parent.add_child(button)
  
@@ -1277,7 +1279,7 @@ index 468c1b4..6e49492 100644
  func _mount_console(column: VBoxContainer, header: HBoxContainer) -> void:
  	console = TabContainer.new()
  	practice = Button.new()
-@@ -558,18 +622,13 @@ func _open_guide() -> void:
+@@ -558,18 +624,13 @@ func _open_guide() -> void:
  	panel.hide()
  	add_child(guide)
  
@@ -1297,7 +1299,7 @@ index 468c1b4..6e49492 100644
  	menu.opacity_changed.connect(hud.console.apply_opacity)
  	if hud.factory:
  		# The room's regular visibility update is paused during live preview.
-@@ -700,6 +759,13 @@ func _open(trial: Control) -> bool:
+@@ -700,6 +761,13 @@ func _open(trial: Control) -> bool:
  
  func _input(event: InputEvent) -> void:
  	if not hud.is_visible_in_tree(): return

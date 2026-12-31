@@ -106,7 +106,7 @@ def main():
     OUT.mkdir(exist_ok=True)
     ST.mkdir(exist_ok=True)
     prepare()
-    tests = sys.argv[1:] or ["suite", "legacy_zip", "official", "workshop"]
+    tests = sys.argv[1:] or ["suite", "legacy_zip", "official", "workshop", "home_pause"]
     for name in tests:
         if name == "suite":
             with ThreadPoolExecutor(3) as pool:
@@ -119,6 +119,12 @@ def main():
                 raise RuntimeError("Incomplete legacy test")
         elif name == "workshop":
             workshop()
+        elif name == "home_pause":
+            shutil.copyfile(REPO / "selftest/home_pause.gd", GAME / "tools/verify_home_pause.gd")
+            text = execute("home_pause", GAME, ["--script", "res://tools/verify_home_pause.gd", "--quit-after", "1800"])
+            summary = re.search(r"\[HOMEPAUSE\] checks=(\d+) errors=(\d+)", text)
+            if not summary or summary[2] != "0" or int(summary[1]) < 8:
+                raise RuntimeError("Incomplete home pause test")
         else:
             verify(name)
 
