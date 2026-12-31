@@ -46,6 +46,7 @@ const Face := preload("res://factory/art/portrait_face.tres")
 const WhiteCloth := preload("res://factory/white_cloth.gd")
 const ClothGag := WhiteCloth.Fabric
 var rear_cloth: WhiteCloth
+const HarnessMouth := preload("res://factory/art/portrait_harness_mouth.tres")
 const BitGag := preload("res://factory/art/portrait_bit.tres")
 const Expressions := preload("res://factory/art/portrait_expressions.tres")
 const Pleasure := preload("res://player/pleasure.gd")
@@ -66,6 +67,11 @@ var prayer_back: TextureRect
 var armbinder_motion: PortraitMotion
 var armbinder_clip: ArrayMesh = preload("res://factory/art/qte/armbinder_idle.res")
 var figure := StandingLayer.new()
+var home_outfit: AtlasTexture
+# Hook trials use the hidden pose mesh to compute contact positions.
+var geometry_only := false
+var fixed_outfit: bool:
+	get: return StandingLayer.Options.healthy and not geometry_only
 var leg_material := ShaderMaterial.new()
 var mark := StandingLayer.new()
 var arms := StandingLayer.new()
@@ -122,7 +128,9 @@ var egg_layers: Array[StandingLayer] = [StandingLayer.new(), StandingLayer.new()
 var egg_motors: Array[Body.Binding.Motor] = [null,null,null]
 const BellArt := preload("res://factory/art/portrait_bell_ring.tres")
 const BellCollar := preload("res://factory/art/portrait_bell_collar.tres")
+const ShockCollars := preload("res://factory/art/portrait_shock_collar.tres")
 var collar_material := ShaderMaterial.new()
+var shock_collar: Body.Binding.ShockCollar
 var bell_angle := 0.0
 var bell_speed := 0.0
 var ring_material := ShaderMaterial.new()
@@ -232,7 +240,34 @@ func _ready() -> void:
 	_fit_covered_waves()
 	resized.connect(queue_redraw)
 	get_window().mouse_exited.connect(_clear_pointer)
-	_sync_eyes()
+	if fixed_outfit:
+		for layer in figure.get_children():
+			if layer != figure.surface: layer.hide()
+		set_home_outfit(StandingLayer.Options.health_art())
+		set_process(false)
+		set_process_input(false)
+	else:
+		_sync_eyes()
+
+func set_home_outfit(art: Texture2D) -> void:
+	if fixed_outfit: art = StandingLayer.Options.health_art()
+	if home_outfit and home_outfit.atlas == art: return
+	# Center the wider sleeves on the standing canvas. Only the panel clips them.
+	home_outfit = AtlasTexture.new()
+	home_outfit.atlas = art
+	home_outfit.region = Rect2(Vector2.ZERO, art.get_size())
+	var padding := StandingLayer.CANVAS - art.get_size()
+	home_outfit.margin = Rect2(padding * 0.5, padding)
+	if fixed_outfit:
+		figure.surface.material = null
+		figure.texture = home_outfit
+		figure.sync_art()
+
+func showing_home_outfit() -> bool:
+	return home_outfit != null and figure.texture == home_outfit
+
+func active_back_slot(body: Body) -> StringName:
+	return &"" if showing_home_outfit() else back_slot(body, upper_rope)
 
 static func _uses_unbound_art(body: Body) -> bool:
 	var actor := body.get_parent()
@@ -260,7 +295,8 @@ static func is_armbinder_view(body: Body, point: StringName, rope: UpperRope = n
 	return back_slot(body, rope) == &"armbinder" and (point == &"armbinder" or point in Body.BAND_SITES or (point in Body.SHOULDERS and body.is_worn(point)))
 
 func show_facing(body: Body, point: StringName, facing := Facing.AUTO, back_target: StringName = &"") -> void:
-	var back := back_slot(body, upper_rope) if facing == Facing.BACK else &""
+	if fixed_outfit: return
+	var back := active_back_slot(body) if facing == Facing.BACK else &""
 	if facing == Facing.BACK and back != &"suit" and back_target != &"" and body.is_worn(back_target):
 		back = back_target
 	if facing == Facing.AUTO and is_armbinder_view(body, point, upper_rope):
@@ -311,6 +347,7 @@ func show_facing(body: Body, point: StringName, facing := Facing.AUTO, back_targ
 		var bands := ShaderMaterial.new()
 		bands.shader = preload("res://factory/prayer_bands.gdshader")
 		prayer_back.material = bands
+		prayer_back.texture_filter = figure.surface.texture_filter
 		prayer_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		prayer_back.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		prayer_back.stretch_mode = TextureRect.STRETCH_SCALE
@@ -337,7 +374,7 @@ func show_facing(body: Body, point: StringName, facing := Facing.AUTO, back_targ
 func _sync_rear_cloth() -> void:
 	var source: MeshInstance2D
 	var style: int
-	if not figure.visible and gag.texture == ClothGag:
+	if not figure.visible and gag.visible and gag.texture == ClothGag:
 		if rope_back and rope_back.visible and upper_rope:
 			source = rope_back.surface
 			style = [WhiteCloth.JAPANESE, WhiteCloth.STRAIGHT, WhiteCloth.PRAYER][upper_rope.back]
@@ -364,7 +401,10 @@ func _fit_rope_back() -> void:
 
 func _fit_prayer_back() -> void:
 	var image_size := prayer_back.texture.get_size()
-	var factor := minf(size.x / image_size.x, size.y / image_size.y)
+	# Fit the shoulder span in the sidebar. Hook targets use the full canvas.
+	var span := 1040.0 if framed else image_size.x
+	var extent := (size - Vector2(6, 10)).max(Vector2.ONE) if framed else size
+	var factor := minf(extent.x / span, extent.y / image_size.y)
 	prayer_back.size = image_size * factor
 	prayer_back.position = (size - prayer_back.size) * Vector2(0.5, 1.0)
 
@@ -392,6 +432,7 @@ func _fit_back(motion: PortraitMotion, bounds: Rect2) -> void:
 			size.y - bounds.end.y * motion.scale.y)
 
 func set_suit_opacity(body: Body, amount: float) -> void:
+	if fixed_outfit: return
 	suit_opacity = clampf(amount, 0.0, 1.0)
 	if not body.is_worn(Body.Binding.SUIT_FRONT) or body.sealed_suit: return
 	# Rebuild plates only when crossing the opaque boundary, never per drag tick.
@@ -406,10 +447,15 @@ func _update_shell() -> void:
 	leg_material.set_shader_parameter(&"lining_weight", suit_opacity if suit_shell.texture else 0.0)
 
 func set_blindfold_opacity(amount: float) -> void:
+	if fixed_outfit: return
 	blindfold_opacity = clampf(amount, 0.0, 1.0)
 	blindfold.modulate.a = blindfold_opacity
-	eye_expression.visible = figure.texture != SuitIIArt and not _eyes_hidden()
+	eye_expression.visible = _uses_shared_plates() and not _eyes_hidden()
 	_sync_eyes()
+
+# Only the ordinary front and type I share face and foot registration.
+func _uses_shared_plates() -> bool:
+	return figure.texture == BaseArt or figure.texture == SuitArt
 
 func _eyes_hidden() -> bool:
 	return blindfold.visible and blindfold_opacity >= 1.0
@@ -425,6 +471,7 @@ func _inner_arm_plate(body: Body) -> int:
 	return int(upper)
 
 func show_equipment(body: Body, rope: UpperRope = null) -> void:
+	if fixed_outfit: return
 	var has_suit := body.is_worn(Body.Binding.SUIT_FRONT)
 	var reveal := has_suit and not body.sealed_suit and suit_opacity < 1.0
 	var suited := has_suit and not reveal
@@ -456,10 +503,16 @@ func show_equipment(body: Body, rope: UpperRope = null) -> void:
 	leg_material.set_shader_parameter(&"suit_footprint", suited)
 	if suited:
 		figure.texture = SuitIIArt if body.sealed_suit else SuitArt
-	figure.surface.material = null if body.sealed_suit else leg_material
+	elif home_outfit and figure.texture == UnboundArt and not body.has_bindings():
+		figure.texture = home_outfit
+	figure.surface.material = null if body.sealed_suit or showing_home_outfit() else leg_material
 	wave_material.set_shader_parameter(&"sealed_suit", body.sealed_suit)
-	for layer: StandingLayer in [arms, chest, belt, chastity_belt]:
-		layer.visible = not suited
+	# Ordinary restraint plates are registered only to BaseArt, including the type I lining.
+	var standard_front := figure.texture == BaseArt
+	var shared_plates := _uses_shared_plates()
+	arms.visible = standard_front
+	chest.visible = standard_front
+	chastity_belt.visible = standard_front
 	mark.texture = MarkLayers.get_frame_texture(&"mark", int(figure.texture == UnboundArt))
 	for mat: ShaderMaterial in front_materials:
 		mat.set_shader_parameter(&"bound_figure", figure.texture != UnboundArt)
@@ -469,14 +522,20 @@ func show_equipment(body: Body, rope: UpperRope = null) -> void:
 	var eyes := body.binding_at(&"eyes")
 	var neck := body.binding_at(&"neck")
 	var harness := mouth != null and mouth.kind == Body.Binding.Kind.HARNESS_GAG
+	var fitted_harness := mouth != null and mouth.trait_of("head_harness") > 0 and not harness
 	if body.is_worn(Body.Binding.MUZZLE):
 		gag.texture = preload("res://factory/art/portrait_muzzle.tres")
-	elif mouth and mouth.kind == Body.Binding.Kind.MOUTH_PLUG:
-		gag.texture = preload("res://factory/art/portrait_mouth_plug.tres").get_frame_texture(&"plug", int(mouth.plug_open))
+	elif mouth and mouth.trait_of("plug_socket"):
+		var plugs := HarnessMouth if fitted_harness else preload("res://factory/art/portrait_mouth_plug.tres")
+		gag.texture = plugs.get_frame_texture(&"plug", int(mouth.plug_open))
 	elif mouth and mouth.kind == Body.Binding.Kind.CLOTH_WAD:
 		gag.texture = preload("res://factory/art/portrait_cloth_wad.tres")
 	elif mouth and mouth.kind == Body.Binding.Kind.X_GAG:
 		gag.texture = preload("res://factory/art/portrait_x_gag.tres")
+	elif mouth and mouth.kind == Body.Binding.Kind.HARNESS_OPENER:
+		gag.texture = HarnessMouth.get_frame_texture(&"opener", 0)
+	elif mouth and mouth.kind == Body.Binding.Kind.HARNESS_BIT:
+		gag.texture = HarnessMouth.get_frame_texture(&"bit", 0)
 	elif mouth and mouth.kind == Body.Binding.Kind.OPENER:
 		gag.texture = preload("res://factory/art/portrait_opener.tres")
 	elif mouth and mouth.kind == Body.Binding.Kind.CLOTH_GAG:
@@ -485,47 +544,52 @@ func show_equipment(body: Body, rope: UpperRope = null) -> void:
 		gag.texture = BitGag.get_frame_texture(&"bit", 0)
 	else:
 		gag.texture = Face.get_frame_texture(&"gag", int(harness))
-	blindfold.texture = preload("res://factory/art/suit_ii_blindfold.png") if body.sealed_suit else Face.get_frame_texture(&"blindfold", int(harness))
+	if body.sealed_suit:
+		blindfold.texture = preload("res://factory/art/suit_ii_blindfold.png")
+	elif fitted_harness:
+		blindfold.texture = HarnessMouth.get_frame_texture(&"blindfold", 0)
+	else:
+		blindfold.texture = Face.get_frame_texture(&"blindfold", int(harness))
 	# Type II uses its own canvas and has no pose deformation.
 	blindfold.surface.material = null if body.sealed_suit else cloth_material
-	gag.visible = not body.sealed_suit and mouth != null and mouth.kind in Body.Binding.MOUTH_KINDS
-	blindfold.visible = eyes != null and eyes.kind == Body.Binding.Kind.BLINDFOLD
-	collar.visible = body.shows_collar() or (reveal and neck != null and not body.wearing_jacket())
-	eye_expression.visible = not body.sealed_suit and not _eyes_hidden()
-	mouth_expression.visible = not body.sealed_suit and not gag.visible
+	gag.visible = shared_plates and mouth != null and mouth.trait_of("mouth_piece") > 0
+	blindfold.visible = (shared_plates or figure.texture == SuitIIArt) and eyes != null and eyes.kind == Body.Binding.Kind.BLINDFOLD
+	collar.visible = standard_front and (body.shows_collar() or (reveal and neck != null and not body.wearing_jacket()))
+	eye_expression.visible = shared_plates and not _eyes_hidden()
+	mouth_expression.visible = shared_plates and not gag.visible
 	refresh_expression(body)
 	var worn := 0
-	ankle_stocks.texture = preload("res://factory/art/ankle_stocks.tres") if body.wearing_stocks else null
+	ankle_stocks.texture = preload("res://factory/art/ankle_stocks.tres") if standard_front and body.wearing_stocks else null
 	var rope_slots := 0
 	var advanced_slots := 0
 	var navy_slots := 0
-	for i in Body.LIMBS[1].size():
+	for i in (Body.LIMBS[1].size() if shared_plates else 0):
 		var point: StringName = Body.LIMBS[1][i]
 		var leg := body.binding_at(point)
-		if leg and leg.kind not in [Body.Binding.Kind.GARTER, Body.Binding.Kind.ANKLE_STOCKS] and (reveal or not body.covered_by_suit(point)):
+		if leg and not leg.trait_of("accessory") and leg.kind != Body.Binding.Kind.ANKLE_STOCKS and (reveal or not body.covered_by_suit(point)):
 			worn |= 1 << i
 			if leg.family == Body.Binding.Family.ROPE: rope_slots |= 1 << i
 			if leg.navy: navy_slots |= 1 << i
 			if leg.advanced: advanced_slots |= 1 << i
 	covered_lower.clear()
-	_sync_eggs(body, suited, worn, rope_slots)
-	var device := body.binding_at(Body.Binding.INSERT)
+	_sync_eggs(body, not standard_front, worn, rope_slots)
+	var device := body.binding_at(Body.Binding.INSERT) if figure.texture != UnboundArt else null
 	if device: covered_lower.append(device.motor)
-	_sync_wand(body,suited,worn,rope_slots)
+	_sync_wand(body,not standard_front,worn,rope_slots)
 	leg_material.set_shader_parameter("worn_slots", worn)
 	leg_material.set_shader_parameter("rope_slots", rope_slots)
 	leg_material.set_shader_parameter("advanced_slots", advanced_slots)
 	leg_material.set_shader_parameter("navy_slots", navy_slots)
-	var ankle := body.binding_at(&"ankle")
-	var can_spread := not has_suit and not body.is_worn(&"mid_calf") and body.forefoot_binding_count == 0
+	var ankle := body.binding_at(&"ankle") if standard_front else null
+	var can_spread := standard_front and not has_suit and not body.is_worn(&"mid_calf") and body.forefoot_binding_count == 0
 	var pose := 0
-	if not suited and ankle and ankle.kind == Body.Binding.Kind.LEATHER_ANKLE_CUFFS:
+	if ankle and ankle.kind == Body.Binding.Kind.LEATHER_ANKLE_CUFFS:
 		pose = 3 if body.ankles_together else (1 if can_spread else 2)
-	elif not suited and ankle and ankle.kind == Body.Binding.Kind.SHORT_ANKLE_SHACKLES:
+	elif ankle and ankle.kind == Body.Binding.Kind.SHORT_ANKLE_SHACKLES:
 		pose = 5 if can_spread else 6
-	elif not suited and ankle and ankle.kind == Body.Binding.Kind.ANKLE_SHACKLES:
+	elif ankle and ankle.kind == Body.Binding.Kind.ANKLE_SHACKLES:
 		pose = 7
-	elif not suited and not ankle and can_spread and not body.wearing_heels:
+	elif not ankle and can_spread and not body.wearing_heels:
 		var knee := body.binding_at(&"below_knee")
 		if knee and knee.family == Body.Binding.Family.ROPE:
 			pose = 4
@@ -540,10 +604,15 @@ func show_equipment(body: Body, rope: UpperRope = null) -> void:
 	leg_material.set_shader_parameter("foot_plate", NavyAnkles if pose == 1 else foot_plate)
 	leg_material.set_shader_parameter("cuff_pose", pose)
 	leg_material.set_shader_parameter("cuff_level", ankle.level if pose and ankle else 0)
-	leg_material.set_shader_parameter("wearing_heels", body.wearing_heels)
+	leg_material.set_shader_parameter("wearing_heels", shared_plates and body.wearing_heels)
 	var has_bell := collar.visible and neck.kind == Body.Binding.Kind.BELL_COLLAR
-	collar.texture = BellCollar if has_bell else _belt_frame(Face, &"collar", 0, neck)
-	collar.surface.material = collar_material if has_bell else cloth_material
+	shock_collar = neck.shock if collar.visible else null
+	if shock_collar:
+		collar.texture = ShockCollars.get_frame_texture(&"collar", clampi(neck.level - 2, 0, 2))
+	else:
+		collar.texture = BellCollar if has_bell else _belt_frame(Face, &"collar", 0, neck)
+	collar.surface.material = collar_material if has_bell or shock_collar else cloth_material
+	_sync_shock_light()
 	var full := body.active_effects.has(Body.Status.Id.ARMS_BOUND)
 	var grade := 3 if full else body.arm_impairment
 	if reveal:
@@ -551,8 +620,8 @@ func show_equipment(body: Body, rope: UpperRope = null) -> void:
 		full = grade == 3
 	var sleeve_on := body.is_worn(&"armbinder") or body.jacket_upper()
 	# The shoulder straps come off together. Inner rope uses its own slots while the sleeve is on.
-	armbinder_front.texture = ArmbinderFront if sleeve_on and body.is_worn(&"shoulder_left") and not suited else null
-	if body.wearing_jacket() and not suited:
+	armbinder_front.texture = ArmbinderFront if standard_front and sleeve_on and body.is_worn(&"shoulder_left") else null
+	if standard_front and body.wearing_jacket():
 		if not body.jacket_upper(): armbinder_front.texture = preload("res://factory/art/jacket_light.tres")
 		elif not body.jacket_wrist(): armbinder_front.texture = preload("res://factory/art/jacket_open.tres")
 		else: armbinder_front.texture = preload("res://factory/art/jacket.tres")
@@ -589,10 +658,9 @@ func show_equipment(body: Body, rope: UpperRope = null) -> void:
 			chest.texture = _chest_belt_overlay(_belt_frame(ChestLayers, &"chest", 0, chest_item))
 		arms.texture = combined if combined != null else upper_rope.front_frame()
 	# The front plate owns its chest wrap. Previewing it must not change the worn motor.
-	var wrapped_chest := chest_item != null and chest_item.is_chest_rope and (live_upper or (upper_rope != null and upper_rope.chest))
-	var show_rings := body.nipple_rings and not suited and not wrapped_chest
+	var show_rings := standard_front and body.nipple_rings and (not upper_rope or not upper_rope.chest)
 	ring_motor = body.motor if show_rings else null
-	covered_ring = null if show_rings else body.motor
+	covered_ring = null if show_rings or figure.texture == UnboundArt else body.motor
 	_sync_covered_waves()
 	ring_material.set_shader_parameter(&"rope_rings", show_rings and upper_rope != null)
 	ring_material.set_shader_parameter(&"ring_light", ring_motor.light if ring_motor else -1.0)
@@ -619,10 +687,10 @@ func show_equipment(body: Body, rope: UpperRope = null) -> void:
 	var worn_rope := gear != null and gear.kind == Body.Binding.Kind.CROTCH_ROPE
 	var chastity := body.is_worn(Body.Binding.CHASTITY)
 	# Keep the plate above the belt atlas even when the rope moves behind the leads.
-	chastity_belt.texture = load("res://factory/art/portrait_chastity_belt.tres") if chastity and figure.texture != UnboundArt else null
+	chastity_belt.texture = load("res://factory/art/portrait_chastity_belt.tres") if standard_front and chastity else null
 	# The leather atlas also paints the hips and cuts through the lead beneath the plate.
-	belt.visible = not suited and not (chastity_belt.texture and gear and gear.kind == Body.Binding.Kind.CROTCH_BELT)
-	leg_material.set_shader_parameter(&"fitted_waist", chastity and figure.texture == BaseArt)
+	belt.visible = standard_front and not (chastity_belt.texture and gear and gear.kind == Body.Binding.Kind.CROTCH_BELT)
+	leg_material.set_shader_parameter(&"fitted_waist", chastity and standard_front)
 	belt_material.set_shader_parameter(&"waist_y_only", worn_rope and upper_rope == null)
 	arms.surface.material = trimmed_harness if chastity and full else cloth_material
 	# External motor sits above the plate. Restore the usual order when the plate comes off.
@@ -645,8 +713,9 @@ func show_equipment(body: Body, rope: UpperRope = null) -> void:
 		patch = "rope_%d" % (gear.level if worn_rope else upper_rope.grade)
 	elif belt.texture:
 		patch = "belt_%d" % gear.level
+	if device and device.kind == Body.Binding.Kind.CLASSIC_INSERT: patch = "classic_" + patch
 	insert_material.set_shader_parameter(&"garter", body.wears_garter())
-	_sync_insert(device if not suited and not chastity else null,patch,bool(worn & 1))
+	_sync_insert(device if standard_front and not chastity else null,patch,bool(worn & 1))
 	var front_hands := figure.texture == UnboundArt
 	garter.texture = _garter_frame(front_hands) if body.wears_garter() and not suited and not body.is_worn(Body.Binding.WAND) else null
 	garter_material.set_shader_parameter(&"garter_pose", 2 if front_hands else 1)
@@ -671,17 +740,17 @@ static func _egg_frame(column: int, row: int) -> AtlasTexture:
 		egg_frames[cell] = frame
 	return egg_frames[cell]
 
-func _sync_eggs(body: Body, suited: bool, worn: int, rope_slots: int) -> void:
+func _sync_eggs(body: Body, hidden: bool, worn: int, rope_slots: int) -> void:
 	egg_material.set_shader_parameter("middle_band",bool(worn & 2))
 	egg_material.set_shader_parameter("behind_wand",body.is_worn(Body.Binding.WAND))
 	var row := 2 if rope_slots & 2 else (1 if worn & 2 else 0)
 	var any := false
 	for i in egg_layers.size():
 		var slot: StringName = Body.Binding.EGG_SLOTS[i]
-		var item := body.binding_at(slot)
-		if item and (suited or body.egg_blocked(slot) or (upper_rope and upper_rope.crotch)):
+		var item := body.binding_at(slot) if figure.texture != UnboundArt else null
+		if item and (hidden or body.egg_blocked(slot) or (upper_rope and upper_rope.crotch)):
 			covered_lower.append(item.motor)
-		if suited: item = null
+		if hidden: item = null
 		egg_motors[i] = item.motor if item else null
 		egg_layers[i].texture = _egg_frame(i,row) if item else null
 		egg_layers[i].sync_art()
@@ -715,10 +784,10 @@ func _sync_insert_light() -> void:
 	var power := insert_motor.light if insert_motor and insert_motor.pulse_phase() >= 0.0 else 0.0
 	insert_material.set_shader_parameter(&"insert_light", power)
 
-func _sync_wand(body: Body, suited: bool, worn: int, ropes: int) -> void:
-	var item := body.binding_at(Body.Binding.WAND)
-	if suited and item: covered_lower.append(item.motor)
-	if suited or not item:
+func _sync_wand(body: Body, hidden: bool, worn: int, ropes: int) -> void:
+	var item := body.binding_at(Body.Binding.WAND) if figure.texture != UnboundArt else null
+	if hidden and item: covered_lower.append(item.motor)
+	if hidden or not item:
 		wand_motor = null
 		wand.texture = null
 	else:
@@ -886,9 +955,12 @@ static func _chest_belt_overlay(frame: Texture2D) -> Texture2D:
 	return plate
 
 func refresh_expression(body: Body) -> void:
+	if fixed_outfit: return
 	var actor := body.get_parent()
-	mark.visible = actor != null and figure.texture not in [SuitArt,SuitIIArt] and actor.pleasure.marked
-	var next := maxi(0, actor.portrait_expression_tier()) if actor else clampi(body.restraint_count / 3,0,4)
+	mark.visible = actor != null and figure.texture in [BaseArt,UnboundArt] and actor.pleasure.marked
+	var next := 0
+	if _uses_shared_plates():
+		next = maxi(0, actor.portrait_expression_tier()) if actor else clampi(body.restraint_count / 3,0,4)
 	if next == expression_tier:
 		return
 	expression_tier = next
@@ -901,7 +973,8 @@ func refresh_expression(body: Body) -> void:
 
 # Keep each message's face and equipment as they appeared when it was posted.
 func message_face() -> Array[Texture2D]:
-	var tier := 0 if figure.texture == SuitIIArt else expression_tier
+	if showing_home_outfit(): return [home_outfit]
+	var tier := expression_tier
 	# The expression plates are registered against the bound portrait's face.
 	var layers: Array[Texture2D] = [suit_shell.surface.texture if suit_shell.texture else figure.surface.texture]
 	if tier > 0:
@@ -1019,9 +1092,17 @@ func _bell_impulse(power: int) -> void:
 	if not _visible_bell(): return
 	bell_speed = clampf(bell_speed + (-1.0 if bell_speed < 0.0 else 1.0) * (4.0 + power * 3.5), -15.0, 15.0)
 
+func _sync_shock_light() -> void:
+	var state := Vector2(-1, 0)
+	if shock_collar:
+		state.x = shock_collar.strength if shock_collar.ready else 0
+		state.y = shock_collar.flash / shock_collar.FLASH_TIME
+	collar_material.set_shader_parameter(&"shock_state", state)
+
 func _process(delta: float) -> void:
 	if not is_visible_in_tree():
 		return
+	if shock_collar: _sync_shock_light()
 	if egg_lead.texture: _sync_lights()
 	if insert_motor: _sync_insert_light()
 	if wand_motor: _sync_wand_light()
@@ -1039,7 +1120,7 @@ func _process(delta: float) -> void:
 		collar_material.set_shader_parameter(&"bell_angle", bell_angle)
 	if ring_motor and rings.surface.visible:
 		ring_material.set_shader_parameter(&"ring_light", ring_motor.light)
-	if figure.texture == SuitIIArt: return
+	if figure.texture == SuitIIArt or showing_home_outfit(): return
 	if figure.texture == SuitArt or suit_shell.texture:
 		_advance_suit(delta)
 		return
@@ -1095,9 +1176,13 @@ func _draw() -> void:
 	var paper := Color("#484977")
 	var lilac := Color("#797ca9")
 	var edge := Color("#f3ecfd60")
-	for i in 64:
-		var t := float(i) / 63
-		draw_rect(Rect2(0, size.y * i / 64, size.x, ceilf(size.y / 64) + 1), paper.lerp(lilac, t).lerp(Color("#b4a7d9"), sin(t*PI)*.50))
+	# Adjacent gradient bands must not overlap when the HUD is translucent.
+	var previous := paper
+	for i in range(1,9):
+		var t := i / 8.0
+		var next := paper.lerp(lilac,t).lerp(Color("#b4a7d9"),sin(t*PI)*.50)
+		preload("res://factory/night_ui.gd").wash(self,Rect2(0,size.y*(i-1)/8.0,size.x,size.y/8.0),previous,next,true)
+		previous = next
 	var center := Vector2(size.x * 0.5, size.y * 0.32)
 	for i in 64:
 		var axis := Vector2.from_angle(TAU*i/64)
