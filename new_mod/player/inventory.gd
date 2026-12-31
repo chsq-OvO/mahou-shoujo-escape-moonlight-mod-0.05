@@ -22,19 +22,20 @@ var mouth_enabled := true
 var hand_capacity := 2
 var handle_slot := -1
 var _contents: Array[Item] = []
+const BASE_POCKETS := 2
 const MAX_POCKETS := 8
 # The original four pockets stay in the lower row; four new ones are shown above.
 const POCKET_TOP_START := Slot.FEET + 1 + 4
 # Thigh indices stay fixed even when the active pocket row is shorter.
 const THIGH_START := Slot.FEET + 1 + MAX_POCKETS
-var pockets: Array[Item] = [null, null, null, null, null, null, null, null]
+var pockets: Array[Item] = []
 var thighs: Array[Item] = [null, null]
 var garter: Item
 signal thigh_load_changed(count: int)
 var can_access_pocket: Callable
 
 static func pocket_capacity(magic: int) -> int:
-	return 1 + int(magic >= 5) + int(magic >= 10)
+	return BASE_POCKETS + int(magic >= 5) + int(magic >= 10)
 
 # Modded in-run backpack: 8 slots unlock at magic proficiency 5 (all-or-nothing).
 # Keep pocket_capacity() above for the official out-of-run depot/packing capacity.
@@ -45,11 +46,14 @@ static func is_thigh(slot: int) -> bool:
 	return slot == THIGH_START or slot == THIGH_START + 1
 
 func carries_relic(kind: Item.Relic) -> bool:
+	return carried_relic(kind) != null
+
+func carried_relic(kind: int) -> Item:
 	for item in _contents:
-		if item and item.relic == kind: return true
+		if item and item.relic == kind: return item
 	for item in thighs:
-		if item and item.relic == kind: return true
-	return false
+		if item and item.relic == kind: return item
+	return null
 
 func thigh_count() -> int:
 	return thighs.size() - thighs.count(null)
@@ -86,28 +90,39 @@ func drag_item(slot: int) -> Item:
 	var index := slot - Slot.size()
 	return pockets[index] if index < pockets.size() else null
 
-func can_move_pocket_item(source: int, destination: int) -> bool:
+func can_move_pocket_item(source: int, destination: int, allow_swap := true) -> bool:
+	var held := mini(source,destination)
+	var pocket := maxi(source,destination) - Slot.size()
+	if held < 0 or held >= Slot.size() or pocket < 0 or pocket >= pockets.size(): return false
+	if not slot_enabled(held) or held == handle_slot: return false
 	var item := drag_item(source)
 	var target := drag_item(destination)
-	if not item or not _fits_slot(destination, item, target != null): return false
-	return not target or can_stack(target, item)
+	if not item: return false
+	if can_stack(target,item): return _fits_slot(destination,item,true)
+	return (not target or allow_swap) and _fits_slot(destination,item) and _fits_slot(source,target)
+
+func pocket_action(source: int, destination: int) -> String:
+	var target := drag_item(destination)
+	if target: return "合并" if can_stack(target,drag_item(source)) else "交换"
+	return "存入背包" if destination >= Slot.size() else tr("取到%s") % tr(slot_label(destination))
 
 func move_pocket_item(source: int, destination: int, height_at: int) -> void:
 	if not can_move_pocket_item(source, destination): return
 	var old_feet := feet_occupied()
 	var item := drag_item(source)
 	var target := drag_item(destination)
-	if source >= Slot.size():
-		pockets[source - Slot.size()] = null
-	else:
-		_contents[source] = null
-	if target:
+	var held := mini(source,destination)
+	var index := maxi(source,destination) - Slot.size()
+	if can_stack(target,item):
 		_merge_stack(target, item)
-	elif destination >= Slot.size():
-		pockets[destination - Slot.size()] = item
+		if source == held: _contents[held] = null
+		else: pockets[index] = null
 	else:
-		item.height = height_at
-		_contents[destination] = item
+		# Commit both sides before charging once or notifying gear and inventory listeners.
+		var incoming := pockets[index]
+		pockets[index] = _contents[held]
+		_contents[held] = incoming
+		if incoming: incoming.height = height_at
 	pocket_used.emit()
 	if old_feet != feet_occupied():
 		feet_occupancy_changed.emit()
@@ -115,6 +130,7 @@ func move_pocket_item(source: int, destination: int, height_at: int) -> void:
 
 func _init() -> void:
 	_contents.resize(Slot.size())
+	pockets.resize(MAX_POCKETS)
 
 func select(slot: Slot) -> void:
 	if slot != selected and slot_enabled(slot):
@@ -141,6 +157,7 @@ static func _rare_consumable(item: Item) -> bool:
 	return item.rarity == Item.Rarity.RARE and not item.reusable and item.category() in [Item.Category.TOOL, Item.Category.KEY]
 
 func _fits_slot(slot: int, item: Item, merging := false) -> bool:
+	if slot >= Slot.size() and item and item.residence_only: return false
 	if slot != Slot.FEET or foot_mode == FootMode.FREE or not item: return true
 	return feet_enabled and not merging and item.quantity == 1 and not _rare_consumable(item)
 
@@ -342,16 +359,22 @@ func swap_held(source: Slot, destination: Slot, source_height: int, destination_
 	changed.emit()
 	swapped.emit(source, destination)
 
-static func can_stack(target: Item, item: Item) -> bool:
+static func same_stack_type(target: Item, item: Item) -> bool:
 	if not target or not item or target == item: return false
 	if item.use_method == Item.Binding.Method.KEY:
 		var group := item.key_group()
-		return group != &"" and target.key_group() == group and target.quantity + item.quantity <= item.key_limit()
+		return group != &"" and target.key_group() == group
 	if item.is_shard or target.is_shard:
-		return item.is_shard and target.is_shard and target.rarity == item.rarity and item.quantity + target.quantity <= Item.SHARD_LIMIT
+		return item.is_shard and target.is_shard and target.rarity == item.rarity
 	if item.document_id: return target.document_id != &""
-	return item.recording_id != &"" and target.recording_id != &"" and target.rarity == item.rarity \
-			and target.quantity + item.quantity <= Item.RECORDING_LIMIT
+	return item.recording_id != &"" and target.recording_id != &"" and target.rarity == item.rarity
+
+static func can_stack(target: Item, item: Item) -> bool:
+	if not same_stack_type(target, item): return false
+	var total := target.quantity + item.quantity
+	if item.use_method == Item.Binding.Method.KEY: return total <= item.key_limit()
+	if item.is_shard: return total <= Item.SHARD_LIMIT
+	return item.document_id != &"" or total <= Item.RECORDING_LIMIT
 
 func _merge_stack(stack: Item, incoming: Item) -> void:
 	# Custody and save/load need the identity of every original item.
@@ -361,13 +384,19 @@ func _merge_stack(stack: Item, incoming: Item) -> void:
 	incoming.stack_members.clear()
 	incoming.quantity = 1
 
-func stack_slot(item: Item, reserved_mana := 0) -> int:
+func stack_slot(item: Item, reserved_mana := 0, hand_first := false) -> int:
 	if not item or not item.stackable():
 		return -1
-	if can_access_pocket.is_valid() and can_access_pocket.call(reserved_mana):
+	if not item.residence_only and can_access_pocket.is_valid() and can_access_pocket.call(reserved_mana):
 		for i in pockets.size():
 			if can_stack(pockets[i], item):
 				return Slot.size() + i
+	if hand_first:
+		for hand in [Slot.LEFT_HAND, Slot.RIGHT_HAND]:
+			if hand != handle_slot and can_stack(_contents[hand], item):
+				return hand
+		if has_room(Slot.LEFT_HAND) or has_room(Slot.RIGHT_HAND):
+			return -1
 	for i in _contents.size():
 		if can_use_slot(i) and can_stack(_contents[i], item):
 			return i
@@ -378,13 +407,16 @@ func _accepts(slot: Slot, stack: int) -> bool:
 	return slot_enabled(slot) and handle_slot != slot and (_contents[slot] == null or slot == stack or stack >= Slot.size())
 
 func can_receive(slot: Slot, item: Item, reserved_mana := 0) -> bool:
-	return _fits_slot(slot, item) and _accepts(slot, stack_slot(item, reserved_mana))
+	return can_receive_stack(slot, item, stack_slot(item, reserved_mana))
+
+func can_receive_stack(slot: Slot, item: Item, stack: int) -> bool:
+	return _fits_slot(slot, item) and _accepts(slot, stack)
 
 # A container or spell can supply a different contact height without changing the item.
-func receive(item: Item, slot: Slot, held_height: int, source_height := -1, reserved_mana := 0) -> bool:
+func receive(item: Item, slot: Slot, held_height: int, source_height := -1, reserved_mana := 0, hand_first := false) -> bool:
 	if not item or _contents.has(item) or pockets.has(item) or thighs.has(item) or item == garter:
 		return false
-	var existing := stack_slot(item, reserved_mana)
+	var existing := stack_slot(item, reserved_mana, hand_first)
 	var height := item.height if source_height < 0 else source_height
 	if not _fits_slot(slot, item) or not _accepts(slot, existing) or (height & held_height) == 0:
 		return false

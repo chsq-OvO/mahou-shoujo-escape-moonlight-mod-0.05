@@ -377,12 +377,14 @@ const SPRINT_EXTRA_DRAIN := 8.0
 var magic_proficiency: int:
 	get: return build.points.z + (3 if miracle_time > 0 else 0)
 	set(value):
+		var was_open := magic_proficiency >= 5
 		var count := Inventory.backpack_capacity(value)
 		for i in range(count, inventory.pockets.size()):
 			if inventory.pockets[i]: return
 		build.points.z = clampi(value, 0, 10)
 		if count != inventory.pockets.size():
 			inventory.pockets.resize(count)
+		if was_open != (magic_proficiency >= 5):
 			inventory.changed.emit()
 @export var speed := 64.0
 var strength: int:
