@@ -1074,7 +1074,7 @@ func _layout() -> void:
 	# When thigh storage adds its two-cell strip above the 8 pockets, reserve the
 	# same bottom band in the right equipment column so the thigh cells never sit
 	# behind the equipment inspector.
-	var bag_reserve := 0.0 if Playfield.folded else maxf(0.0, bag_min.y - (Playfield.DOCK - 6.0))
+	var bag_reserve := maxf(0.0, bag_min.y - (Playfield.DOCK - 6.0))
 	var side_bottom := rail_top - bag_reserve
 	var has_item: bool = sheet.displayed_binding(sheet.selected) != null and not sheet.backdrop.is_visible_in_tree()
 	var actions_top := 98.0
@@ -1111,7 +1111,8 @@ func _layout() -> void:
 		var bar_h := bead_view.BAR_HEIGHT if bead_view.visible else 0.0
 		var controls_h := flip_h + bar_h
 		var frame := Playfield.portrait_size(size, controls_h)
-		_place(portrait, width-roundf(_reveal), (stats_height + rail_top - frame.y - controls_h) * 0.5, frame.x, frame.y)
+		frame.y = minf(frame.y,side_bottom-stats_height-controls_h)
+		_place(portrait, width-roundf(_reveal), (stats_height + side_bottom - frame.y - controls_h) * 0.5, frame.x, frame.y)
 		if opacity_rail.visible:
 			# Keep the touch targets inside the portrait without reducing the figure's height.
 			var length := minf(168.0, frame.y * 0.27)
@@ -1148,7 +1149,8 @@ func _layout() -> void:
 	# Fit just the command row when the selected UI scale leaves too little room.
 	var fixed_w := magic_x + tech_w + gap*2 + 12
 	var row_width := maxf(size.x, fixed_w + bag_min.x + spells.minimum_row_width(68))
-	var fit := size.x / row_width
+	# Keep adjacent scaled rectangles on a common binary pixel grid.
+	var fit := floorf(size.x / row_width * 256.0) / 256.0
 	var room_for_bag: float = row_width - fixed_w - spells.minimum_row_width()
 	var bag_w := maxf(bag_min.x,minf(clampf(row_width * .36,520,612),room_for_bag))
 	var bag_x := row_width - bag_w - 12
