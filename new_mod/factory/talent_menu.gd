@@ -11,13 +11,11 @@ const Sheet := Vector2(1296, 820)
 const Art := preload("res://factory/talent_art.gd")
 const Tones := Art.Tones
 const Rule := Art.Rule
-const ORDER_PATH := "user://spell_bar.cfg"
 const BasePerception := preload("res://player/perception_spell.tres")
 const BaseBolt := preload("res://player/magic_bolt_spell.tres")
 const BaseUnlock := preload("res://player/unlock_spell.tres")
 const SpellSlot := preload("res://factory/spell_slot.gd")
 const Readout := preload("res://factory/spell_readout.gd")
-const Keys := preload("res://factory/key_bindings.gd")
 signal closed
 signal saved
 var launch_after_save := false
@@ -84,6 +82,14 @@ var order_tiles: Array[SpellSlot] = []
 var order_spells: Array = []
 var order_status: Label
 
+const Keys := preload("res://factory/key_bindings.gd")
+
+func _fit_line(control: Control, text: String, width: float, points: int) -> void:
+	var font := control.get_theme_font("font")
+	var fitted := Keys.fit_key(font,tr(text),width,points)
+	if control.get_theme_font_size("font_size") != fitted:
+		control.add_theme_font_size_override("font_size",fitted)
+
 func _place(parent: Control, node: Control, rect: Rect2) -> void:
 	parent.add_child(node)
 	node.position = rect.position
@@ -95,6 +101,7 @@ func _label(parent: Control, rect: Rect2, value: String, pts := 18, ink := Style
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.horizontal_alignment = align
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if value and "\n" not in value: _fit_line(label,value,rect.size.x,pts)
 	_place(parent, label, rect)
 	return label
 
@@ -133,6 +140,7 @@ func _button(parent: Control, rect: Rect2, value: String, callback: Callable, pr
 	focus.set_expand_margin_all(2)
 	button.add_theme_stylebox_override("focus", focus)
 	button.add_theme_color_override("font_focus_color", ink)
+	if value and value not in ["−","＋"]: _fit_line(button,value,rect.size.x-6,18)
 	_place(parent, button, rect)
 	if callback.is_valid(): button.pressed.connect(callback)
 	if repeat and value in ["−","＋"]:
@@ -198,7 +206,7 @@ func _ready() -> void:
 			var accent := Art.Gold if tab == preset_button else (Art.Jade if tab == skill_button else Art.Lilac)
 			tab.add_theme_color_override("font_" + state + "_color", accent)
 	var progress := build.progress
-	var hint := "%d 级　%s" % [progress.level, ("已满级" if progress.level == Build.Progress.MAX_LEVEL else "经验 " + Build.Progress.xp_label(progress.credit))]
+	var hint := tr("%d 级　%s") % [progress.level, (tr("已满级") if progress.level == Build.Progress.MAX_LEVEL else tr("经验 ") + Build.Progress.xp_label(progress.credit))]
 	var emblem := _label(page_tabs,Rect2(18,15,74,74),"",17,Style.Quiet)
 	emblem.mouse_filter = Control.MOUSE_FILTER_PASS
 	emblem.tooltip_text = hint
@@ -224,6 +232,7 @@ func _ready() -> void:
 	hint_icon = _icon(hint_panel, Vector2(0,15), null, 48)
 	hint_title = _label(hint_panel, Rect2(66,5,580,32), "", 19, Style.Gold)
 	hint_text = _label(hint_panel, Rect2(66,37,588,34), "", 18, Style.Print)
+	hint_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_sync()
 	_open_skills()
 
@@ -243,12 +252,16 @@ func _open_presets() -> void:
 	preset_panel.set_anchors_and_offsets_preset(PRESET_CENTER,PRESET_MODE_KEEP_SIZE)
 	move_child(page_tabs,-1)
 	preset_panel.draw.connect(_draw_presets)
-	_label(preset_panel,Rect2(976,22,280,60),Build.Progress.slot_name(build.progress.slot)+"　Lv.%d"%build.progress.level,21,Style.Print,HORIZONTAL_ALIGNMENT_RIGHT)
+	_label(preset_panel,Rect2(976,22,280,60),Build.Progress.active_name()+"　Lv.%d"%build.progress.level,21,Style.Print,HORIZONTAL_ALIGNMENT_RIGHT)
 	_label(preset_panel,Rect2(32,115,400,60),"天赋预设",29,Art.Gold,HORIZONTAL_ALIGNMENT_LEFT,true)
 	_label(preset_panel,Rect2(976,115,280,60),"当前配点",25,Art.Jade)
 	preset_list = PresetList.new()
 	_place(preset_panel,preset_list,Rect2(32,190,916,520))
-	preset_list.setup(PresetList.Presets.new(build.preset_path(),"talents"),_describe_preset)
+	var slots_file := PresetList.Presets.new(build.preset_path(),"talents")
+	slots_file.encode = Build.portable
+	# Normalise 0.04 path slots first: the list compares each slot with the current build to mark it saved.
+	for key in slots_file.entries: slots_file.entries[key] = Build.preset_data(slots_file.entries[key])
+	preset_list.setup(slots_file,_describe_preset)
 	preset_list.applied.connect(_apply_preset)
 	preset_list.refresh(build.snapshot(),build.can_save())
 	for i in 3:
@@ -262,7 +275,7 @@ func _open_presets() -> void:
 		_label(preset_panel,Rect2(976,458+i*65,132,44),totals[i],21,Style.Print)
 		_label(preset_panel,Rect2(1108,458+i*65,150,44),"%d / %d"%[values[i],limits[i]],22,Style.Paper,HORIZONTAL_ALIGNMENT_RIGHT)
 	if not build.can_save():
-		_label(preset_panel,Rect2(36,750,850,58),"分配好敏感度后可保存预设",19,Style.Gold)
+		_label(preset_panel,Rect2(36,750,850,58),"敏感度分配完成后可保存预设",19,Style.Gold)
 	_button(preset_panel,Rect2(1046,750,218,58),"返回",_return_from_presets)
 	var first := preset_list.preset_rows[0]
 	(first.apply if not first.apply.disabled else first.save if not first.save.disabled else preset_button).grab_focus()
@@ -305,7 +318,7 @@ func _describe_preset(row: Dictionary, data: Dictionary) -> String:
 		summary.append(tr(spell.resource_name))
 		x += step
 	var lines := PackedStringArray()
-	for i in range(0,count,4): lines.append("、".join(summary.slice(i,i+4)))
+	for i in range(0,count,4): lines.append(tr("、").join(summary.slice(i,i+4)))
 	row.names.tooltip_text = "\n".join(lines)
 	row.apply.accessibility_description = row.stats.text+"　"+row.names.tooltip_text
 	return ""
@@ -359,20 +372,20 @@ func _close_skills() -> void:
 
 func _make_stat(i: int) -> void:
 	var y := 114 + i * 148
-	_label(allocation, Rect2(92,y+5,70,48), Build.NAMES[i], 28, Tones[i], HORIZONTAL_ALIGNMENT_LEFT, true)
-	var more := _button(allocation, Rect2(152,y+10,36,38), "?", _open_detail.bind(i), false, true)
+	_label(allocation, Rect2(86,y+5,90,48), Build.NAMES[i], 28, Tones[i], HORIZONTAL_ALIGNMENT_LEFT, true)
+	var more := _button(allocation, Rect2(172,y+10,36,38), "?", _open_detail.bind(i), false, true)
 	more.draw.connect(func(): more.draw_arc(Vector2(18,19), 12, 0, TAU, 32, Style.Highlight, 1.4, true))
-	more.accessibility_name = Build.NAMES[i] + "说明"
+	more.accessibility_name = tr(Build.NAMES[i]) + " · " + tr("说明")
 	more.toggle_mode = true
 	details_buttons.append(more)
-	previews.append(_label(allocation, Rect2(205,y+5,340,48), "", 19, Style.Print))
-	var summary := _label(allocation, Rect2(205,y+29,350,29), Build.NOTES[i], 16, Tones[i])
+	previews.append(_label(allocation, Rect2(214,y+5,330,48), "", 19, Style.Print))
+	var summary := _label(allocation, Rect2(214,y+29,330,29), Build.NOTES[i], 16, Tones[i])
 	summary.hide()
 	summaries.append(summary)
 	var dec := _button(allocation, Rect2(550,y+4,52,50), "−", _adjust.bind(i, -1))
 	var inc := _button(allocation, Rect2(684,y+4,52,50), "＋", _adjust.bind(i, 1))
-	dec.accessibility_name = "减少" + Build.NAMES[i]
-	inc.accessibility_name = "增加" + Build.NAMES[i]
+	dec.accessibility_name = tr("减少") + " " + tr(Build.NAMES[i])
+	inc.accessibility_name = tr("增加") + " " + tr(Build.NAMES[i])
 	minus.append(dec)
 	plus.append(inc)
 	numbers.append(_label(allocation, Rect2(602,y+1,82,56), "", 34, Tones[i], HORIZONTAL_ALIGNMENT_CENTER))
@@ -380,7 +393,7 @@ func _make_stat(i: int) -> void:
 		var step := Button.new()
 		step.flat = true
 		step.focus_mode = Control.FOCUS_NONE
-		step.accessibility_name = "%s %d 点" % [Build.NAMES[i],j+1]
+		step.accessibility_name = tr("%s %d 点") % [tr(Build.NAMES[i]),j+1]
 		step.tooltip_text = step.accessibility_name
 		step.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		var hover := Style.box(Color(Tones[i],.14),Color.TRANSPARENT,0,0,2)
@@ -406,9 +419,9 @@ func _make_stat(i: int) -> void:
 func _make_sites() -> void:
 	var sensitivity := _label(allocation, Rect2(36,568,120,40), "敏感度", 25, Style.Paper, HORIZONTAL_ALIGNMENT_LEFT, true)
 	sensitivity.mouse_filter = Control.MOUSE_FILTER_PASS
-	sensitivity.tooltip_text = "每花 2 点天赋，需分配 1 点敏感度。兑换的点数不计入。"
+	sensitivity.tooltip_text = "每用 2 点天赋，敏感度 +1。兑换点数除外。"
 	distribute = _button(allocation, Rect2(515,568,80,40), "均分", _distribute)
-	distribute.tooltip_text = "从最低项开始分配剩余点数"
+	distribute.tooltip_text = "优先补最低项"
 	sensitive_pool = _label(allocation, Rect2(598,568,138,40), "", 19, Style.Highlight, HORIZONTAL_ALIGNMENT_RIGHT)
 	_label(allocation, Rect2(165,568,196,40), "额外天赋点", 18, Style.Quiet)
 	exchange_minus = _button(allocation, Rect2(339,568,40,40), "−", _exchange.bind(-1))
@@ -416,8 +429,8 @@ func _make_sites() -> void:
 	exchange_plus = _button(allocation, Rect2(461,568,40,40), "＋", _exchange.bind(1))
 	exchange_minus.accessibility_name = "退回兑换的天赋点"
 	exchange_plus.accessibility_name = "增加 1 点敏感度，换取 1 点天赋"
-	exchange_plus.tooltip_text = "每换 1 点天赋，需多分配 1 点敏感度。"
-	site_hint = _label(allocation,Rect2(36,636,694,46),"每用 2 点普通天赋，分配 1 点敏感度",19,Style.Quiet)
+	exchange_plus.tooltip_text = "每换 1 点天赋，敏感度 +1。"
+	site_hint = _label(allocation,Rect2(36,636,694,46),"普通天赋每用 2 点，敏感度 +1",19,Style.Quiet)
 	site_controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_place(allocation,site_controls,Rect2(0,614,754,116))
 	var x := 36
@@ -428,14 +441,14 @@ func _make_sites() -> void:
 		sensitive_values[site] = _label(site_controls, Rect2(x+39,46,46,39), "", 23, Style.Paper, HORIZONTAL_ALIGNMENT_CENTER)
 		sensitive_plus[site] = _button(site_controls, Rect2(x+85,46,39,39), "＋", _adjust_sensitive.bind(site, 1))
 		for button: Button in [sensitive_minus[site], sensitive_plus[site]]:
-			button.accessibility_name = ("增加" if button == sensitive_plus[site] else "减少") + title + "敏感度"
+			button.accessibility_name = tr("增加" if button == sensitive_plus[site] else "减少") + " " + tr(title) + " · " + tr("敏感度")
 			if site in [&"thigh_root", &"sole"]:
-				button.tooltip_text = "加点后，%s的拘束具也会触发股间皮带的效果。" % title
+				button.tooltip_text = tr("加点后，%s的拘束具也会触发股间皮带的效果。") % tr(title)
 		x += 144
 
 func _make_spells() -> void:
-	_label(allocation, Rect2(884,16,170,46), "可选法术", 28, Style.Paper, HORIZONTAL_ALIGNMENT_LEFT, true)
-	slots = _label(allocation, Rect2(1035,22,225,40), "", 20, Style.Highlight, HORIZONTAL_ALIGNMENT_RIGHT)
+	_label(allocation, Rect2(884,16,154,46), "可选法术", 28, Style.Paper, HORIZONTAL_ALIGNMENT_LEFT, true)
+	slots = _label(allocation, Rect2(1050,22,210,40), "", 20, Style.Highlight, HORIZONTAL_ALIGNMENT_RIGHT)
 	for i in Build.OPTIONS.size():
 		var spell = Build.OPTIONS[i]
 		var button := _button(allocation, Rect2(Art.spell_position(i),Art.SpellSize), "", _toggle_spell.bind(i), false, true)
@@ -444,15 +457,15 @@ func _make_spells() -> void:
 		button.draw.connect(Art.spell_row.bind(button,spell.slot_cost))
 		_watch_hint(button)
 		spell_buttons.append(button)
-	_label(allocation,Rect2(970,484,154,40),"额外法术栏",21,Style.Highlight)
-	_label(allocation,Rect2(1115,484,145,40),"%d 点天赋 / 栏" % Build.Progress.SPELL_SLOT_PRICE,17,Style.Quiet,HORIZONTAL_ALIGNMENT_RIGHT)
+	_label(allocation,Rect2(970,484,140,40),"额外法术栏",21,Style.Highlight)
+	_label(allocation,Rect2(1120,484,140,40),tr("%d 点天赋 / 栏") % Build.Progress.SPELL_SLOT_PRICE,17,Style.Quiet,HORIZONTAL_ALIGNMENT_RIGHT)
 	spell_minus = _button(allocation,Rect2(970,532,64,52),"−",_change_spell_slots.bind(-1),false,false,false)
 	spell_count = _label(allocation,Rect2(1034,532,162,52),"",25,Style.Gold,HORIZONTAL_ALIGNMENT_CENTER)
 	spell_plus = _button(allocation,Rect2(1196,532,64,52),"＋",_change_spell_slots.bind(1),false,false,false)
 	spell_minus.accessibility_name = "退回一个额外法术栏"
 	spell_plus.accessibility_name = "兑换一个额外法术栏"
 	_label(allocation,Rect2(805,634,110,68),"基础法术",19,Style.Quiet)
-	var base := [preload("res://player/magic_bolt_spell.tres"),preload("res://player/unlock_spell.tres"),preload("res://player/perception_spell.tres")]
+	var base := [Build.BOLT,Build.UNLOCK,Build.PERCEPTION]
 	for i in 4:
 		var button := _button(allocation,Rect2(906+92*i,619,90,103),"",Callable(),false,true)
 		var caption: String = base[i].resource_name if i < base.size() else "魔力控物"
@@ -475,7 +488,7 @@ func _bar_set() -> Array:
 func _bar_profile() -> String:
 	var ids := PackedStringArray()
 	for spell in _bar_set():
-		ids.append(spell.resource_path.get_file().get_basename())
+		ids.append(spell.id)
 	ids.sort()
 	return ",".join(ids)
 
@@ -484,15 +497,15 @@ func _bar_spells_in_order() -> Array:
 	var by_id := {}
 	var ids := PackedStringArray()
 	for spell in spells:
-		var id: String = spell.resource_path.get_file().get_basename()
+		var id: String = spell.id
 		by_id[id] = spell
 		ids.append(id)
 	ids.sort()
 	var order := PackedStringArray()
 	for spell in spells:
-		order.append(spell.resource_path.get_file().get_basename())
+		order.append(spell.id)
 	var config := ConfigFile.new()
-	if config.load(ORDER_PATH) == OK:
+	if SpellSlot.read_order(Build.Progress.Session.for_origin(build.progress.slot),config) == OK:
 		var saved: Variant = config.get_value("slots", ",".join(ids), PackedStringArray())
 		if saved is PackedStringArray and saved.size() == ids.size():
 			var sorted: PackedStringArray = saved.duplicate()
@@ -505,12 +518,7 @@ func _bar_spells_in_order() -> Array:
 	return result
 
 func _save_bar_order(order: PackedStringArray) -> bool:
-	var config := ConfigFile.new()
-	var result := config.load(ORDER_PATH)
-	if result != OK and result != ERR_FILE_NOT_FOUND:
-		return false
-	config.set_value("slots", _bar_profile(), order)
-	return config.save(ORDER_PATH) == OK
+	return SpellSlot.save_order(Build.Progress.Session.for_origin(build.progress.slot),_bar_profile(),order)
 
 # 技能栏顺序页：显示局内右侧技能栏的实物（2 列上限、单数末位跨两格、图标随格子缩放），
 # 直接在这页拖动技能格换位，顺序与局内共用 spell_bar.cfg。
@@ -651,7 +659,7 @@ func _swap_bar(source: Button, destination: Button) -> void:
 		return
 	var ids := PackedStringArray()
 	for spell in order_spells:
-		ids.append(spell.resource_path.get_file().get_basename())
+		ids.append(spell.id)
 	var moved := ids[from]
 	ids[from] = ids[to]
 	ids[to] = moved
@@ -674,12 +682,13 @@ func _preview_stat(i: int) -> void:
 	if next == value and i == detail_stat and value < Build.Progress.ATTRIBUTE_CAP and build.remaining() > 0: next += 1
 	match i:
 		0:
-			previews[i].text = "体力上限　" + _pair(Build.stamina_capacity(value), Build.stamina_capacity(next))
+			previews[i].text = tr("体力上限　") + _pair(Build.stamina_capacity(value), Build.stamina_capacity(next))
 		1:
-			previews[i].text = "滑脱门槛　" + _pair(roundi(100 * Binding.slip_threshold(value)), roundi(100 * Binding.slip_threshold(next)), "%")
+			previews[i].text = tr("滑脱门槛　") + _pair(roundi(100 * Binding.slip_threshold(value)), roundi(100 * Binding.slip_threshold(next)), "%")
 		2:
-			previews[i].text = "魔力与储存上限　" + _pair(Build.mana_capacity(value), Build.mana_capacity(next))
-	if target != value: previews[i].text = "%d 点　" % target + previews[i].text
+			previews[i].text = tr("魔力与储存上限　") + _pair(Build.mana_capacity(value), Build.mana_capacity(next))
+	if target != value: previews[i].text = tr("%d 点　") % target + previews[i].text
+	_fit_line(previews[i],previews[i].text,330,19)
 	meters.queue_redraw()
 
 func _draw_meters(c: Control) -> void:
@@ -752,6 +761,7 @@ func _show_hint() -> void:
 	var shortfall := preview_spell >= 0 and not target.toggle_mode
 	if shortfall:
 		slots.text = tr("差 %d 栏　%d / %d") % [used + Build.OPTIONS[preview_spell].slot_cost - build.spell_capacity(), used, build.spell_capacity()]
+	_fit_line(slots,slots.text,210,20)
 	slots.add_theme_color_override("font_color", Style.Gold if shortfall else Style.Highlight)
 	meters.queue_redraw()
 	for i in perks.size():
@@ -760,6 +770,7 @@ func _show_hint() -> void:
 		var caption := tr("%d 点") % (5*(1+i%2))
 		if show_name: caption += "　" + tr(Build.TRAITS[i])
 		perks[i].text = caption
+		_fit_line(perks[i],caption,290,18)
 	for i in base_buttons.size():
 		base_names[i].visible = OS.has_feature("mobile") or base_buttons[i] == target
 	if target in base_buttons: target = null
@@ -770,15 +781,17 @@ func _show_hint() -> void:
 	site_hint.visible = not site_controls.visible
 	distribute.visible = left > 0
 	sensitive_pool.visible = site_controls.visible
-	sensitive_pool.text = "已分配 %d / %d" % [total - left, total]
-	if target and left > 0: sensitive_pool.text = "待分配 %d 点" % left
-	if target and left < 0: sensitive_pool.text = "需收回 %d 点" % -left
+	sensitive_pool.text = tr("已分配 %d / %d") % [total - left, total]
+	if left > 0: sensitive_pool.text = tr("待分配 %d 点") % left
+	if left < 0: sensitive_pool.text = tr("需收回 %d 点") % -left
+	_fit_line(sensitive_pool,sensitive_pool.text,138,19)
 	if not target:
 		hint_panel.hide()
 		return
 	var lines := target.accessibility_description.split("\n",true,1)
 	hint_title.text = lines[0]
 	hint_text.text = lines[1]
+	_fit_line(hint_title,hint_title.text,820,19)
 	var perk := perk_buttons.find(target)
 	hint_icon.texture = perk_icons[perk].texture if perk >= 0 else CommandFace.spell_texture(Build.OPTIONS[spell_buttons.find(target)])
 	hint_panel.show()
@@ -790,14 +803,14 @@ func _open_detail(i: int) -> void:
 		details_buttons[stat].set_pressed_no_signal(expanded)
 		details_buttons[stat].text = "×" if expanded else "?"
 		summaries[stat].visible = expanded
-		previews[stat].position = Vector2(205, 114 + stat * 148 + (-9 if expanded else 5))
+		previews[stat].position = Vector2(214, 114 + stat * 148 + (-9 if expanded else 5))
 	_sync()
 
 func _change_spell_slots(delta: int) -> void:
 	var activating := build.spell_capacity(delta) < build.used_slots()
 	if build.adjust_spell_slots(delta):
 		_sync()
-		if activating: notice.text = "枪械已生效，已卸下超出栏位的法术。"
+		if activating: notice.text = "魔法枪械生效，超出栏位的法术已卸下。"
 		Art.replace_value(spell_count,delta)
 
 func _toggle_spell(i: int) -> void:
@@ -827,7 +840,7 @@ func _adjust(i: int, delta: int) -> void:
 		var milestone := 2*i + (1 if build.points[i] == 10 else 0)
 		Art.replace_value(perk_icons[milestone])
 	if not removed.is_empty():
-		notice.text = "法术栏不足，已移除「%s」　%s" % ["、".join(removed), notice.text]
+		notice.text = tr("法术栏不足，已卸下「%s」") % tr("、").join(Array(removed).map(tr))
 
 func _exchange(delta: int) -> void:
 	build.exchange(delta)
@@ -855,15 +868,13 @@ func _update_budget() -> void:
 	page_tabs.queue_redraw()
 
 func _sync() -> void:
-	skill_button.tooltip_text = "已用技能栏　%d / %d" % [Build.Skills.cost(build.skills),build.capacity()]
+	skill_button.tooltip_text = tr("已用技能栏　%d / %d") % [Build.Skills.cost(build.skills),build.capacity()]
 	var left := build.sensitivity_remaining()
 	exchange_count.text = "%d / %d" % [build.exchanged, Build.EXCHANGE_CAP]
 	exchange_plus.disabled = not build.can_exchange(1)
 	exchange_minus.disabled = not build.can_exchange(-1)
 	exchange_minus.tooltip_text = "先腾出 1 点天赋" if exchange_minus.disabled and build.exchanged > 0 else "天赋点 −1，敏感度 −1。"
 	notice.text = ""
-	if left > 0: notice.text = "还有 %d 点敏感度未分配" % left
-	if left < 0: notice.text = "请收回 %d 点敏感度" % -left
 	save_button.disabled = left != 0
 	sensitive_pool.add_theme_color_override("font_color", Style.Gold if left != 0 else Style.Highlight)
 	for site: StringName in Build.SENSITIVE_SITES:
@@ -884,7 +895,7 @@ func _sync() -> void:
 		numbers[i].text = str(value)
 		minus[i].disabled = value == 0
 		if i == 2:
-			minus[i].tooltip_text = "减少 1 点将卸下「%s」" % build.loadout.back().resource_name if build.spell_capacity(-1) < used and value > 0 else ""
+			minus[i].tooltip_text = tr("减少 1 点将卸下「%s」") % tr(build.loadout.back().resource_name) if build.spell_capacity(-1) < used and value > 0 else ""
 		plus[i].disabled = value == Build.Progress.ATTRIBUTE_CAP or build.remaining() == 0
 		for j in Build.Progress.ATTRIBUTE_CAP:
 			var step := steps[i*Build.Progress.ATTRIBUTE_CAP+j]
@@ -912,15 +923,16 @@ func _sync() -> void:
 		button.queue_redraw()
 		spell_icons[i].modulate.a = 1.0 if button.toggle_mode else .42
 		spell_names[i].add_theme_color_override("font_color", Style.Gold if on else (Style.Paper if button.toggle_mode else Color("#9692aa")))
-		button.accessibility_description = "%s　%d 个法术栏　%d 魔力　%s" % [spell.resource_name, spell.slot_cost, build.spell_cost(spell), spell.required_parts_text()]
+		button.accessibility_description = tr("%s　%d 个法术栏　%s 魔力　%s") % [tr(spell.resource_name), spell.slot_cost, Build.Spell.number_text(build.spell_cost(spell)), tr(spell.required_parts_text())]
 		if spell in [Build.TELEPORT, Build.INVISIBLE, Build.DAZZLE, Build.BLINK, Build.CALM]:
-			button.accessibility_description += ("　现身后冷却 %d 秒" if spell == Build.INVISIBLE else ("　效果结束后冷却 %d 秒" if spell == Build.CALM else "　冷却 %d 秒")) % spell.cooldown
-		button.accessibility_description += "\n" + build.spell_hint(spell)
-		button.accessibility_name = "%s，占用 %d 个法术栏" % [spell.resource_name, spell.slot_cost]
-		if not button.toggle_mode: button.accessibility_name += "，差 %d 栏" % missing
+			button.accessibility_description += tr("　%s冷却 %d 秒") % [tr(spell.cooldown_after), spell.cooldown]
+		button.accessibility_description += "\n" + tr(build.spell_hint(spell))
+		button.accessibility_name = tr("%s，占用 %d 个法术栏") % [tr(spell.resource_name), spell.slot_cost]
+		if not button.toggle_mode: button.accessibility_name += tr("，差 %d 栏") % missing
 	var upgraded := Build.REMOTE in build.loadout
-	base_icons[1].texture = CommandFace.spell_texture(Build.REMOTE if upgraded else preload("res://player/unlock_spell.tres"))
-	base_names[1].text = "高级开锁术" if upgraded else "开锁术"
+	var unlock: Resource = Build.REMOTE if upgraded else Build.UNLOCK
+	base_icons[1].texture = CommandFace.spell_texture(unlock)
+	base_names[1].text = unlock.resource_name
 	base_buttons[1].accessibility_name = base_names[1].text
 	_show_hint()
 

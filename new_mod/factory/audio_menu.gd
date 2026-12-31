@@ -2,6 +2,8 @@ extends ColorRect
 
 signal closed
 signal lighting_changed
+signal interface_changed
+signal opacity_changed(percent: Vector2i)
 signal layout_changed
 
 const DisplayOptions := preload("res://factory/display_options.gd")
@@ -47,6 +49,11 @@ var sound_tab: Button
 var keys_tab: Button
 var video_tab: Button
 var video_page := VBoxContainer.new()
+var scale_choices: Array[Button] = []
+var reset_minimap: Button
+var opacity_sliders: Array[HSlider] = []
+var _opacity_dirty := false
+var notice: Label
 var qualities: Array[Button] = []
 var layout_options: Array[Button] = []
 var tabs: Array[Button] = []
@@ -120,18 +127,18 @@ func _page(selected: Button) -> void:
 		tabs[i].set_pressed_no_signal(active)
 
 func _make_video_page() -> void:
-	video_page.add_theme_constant_override("separation",16)
+	video_page.add_theme_constant_override("separation",8)
 	var header := HBoxContainer.new()
 	video_page.add_child(header)
 	var title := Style.label("场景光影",25,Style.Print,true)
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
 	header.add_child(title)
-	var notice := Style.label("",18,Night.Gold)
+	notice = Style.label("",18,Night.Gold)
 	header.add_child(notice)
 	var choices := [
-		["原版","保留像素原色，降低显卡负担"],
+		["原版","像素原色 · 低显卡负载"],
 		["均衡","动态光照、接触阴影和环境反射"],
-		["精细","更清晰的光影，金属地面映出周围景物"]
+		["精细","精细光影、金属地面反射"]
 	]
 	var group := ButtonGroup.new()
 	for level in choices.size():
@@ -161,62 +168,93 @@ func _make_video_page() -> void:
 			lighting_changed.emit()
 		)
 	video_page.add_child(HSeparator.new())
-	var layout_header := HBoxContainer.new()
-	video_page.add_child(layout_header)
-	var layout_title := Style.label("界面布局",25,Style.Print,true)
-	layout_title.size_flags_horizontal = SIZE_EXPAND_FILL
-	layout_header.add_child(layout_title)
-	layout_header.add_child(Style.label("新版按手机触控排版；原版与旧版一致",18,Style.Paper))
-	var layout_choices := [
-		["新版对调","技能移到右列，装备与状态显示移到底部"],
-		["原版界面","装备在右列，技能栏与原来一样在底部"]
-	]
+	var sizes := HBoxContainer.new()
+	sizes.add_theme_constant_override("separation",8)
+	video_page.add_child(sizes)
+	var caption := Style.label("局内界面",23,Style.Print,true)
+	caption.size_flags_horizontal = SIZE_EXPAND_FILL
+	sizes.add_child(caption)
+	var scales := ButtonGroup.new()
+	for percent: int in DisplayOptions.UI_SIZES:
+		var choice := _button(sizes,"%d%%"%percent,98)
+		scale_choices.append(choice)
+		choice.toggle_mode = true
+		choice.button_group = scales
+		choice.button_pressed = percent == DisplayOptions.ui_percent
+		choice.pressed.connect(func():
+			if percent == DisplayOptions.ui_percent: return
+			var saved := DisplayOptions.store_option("interface","percent",percent)
+			notice.text = "" if saved else "本次生效，尚未保存"
+			interface_changed.emit()
+		)
+	var bars := HBoxContainer.new()
+	bars.add_theme_constant_override("separation",32)
+	video_page.add_child(bars)
+	_opacity_control(bars,"底栏不透明度",Vector2i.AXIS_X)
+	_opacity_control(bars,"右栏不透明度",Vector2i.AXIS_Y)
+	var mini := HBoxContainer.new()
+	mini.add_theme_constant_override("separation",24)
+	video_page.add_child(mini)
+	var map_title := Style.label("小地图",23,Style.Print,true)
+	map_title.size_flags_horizontal = SIZE_EXPAND_FILL
+	mini.add_child(map_title)
+	reset_minimap = _button(mini,"恢复默认",140)
+	reset_minimap.pressed.connect(func():
+		var saved := DisplayOptions.store_option("interface","minimap",DisplayOptions.DEFAULT_MAP)
+		notice.text = "" if saved else "本次生效，尚未保存"
+		interface_changed.emit()
+	)
+
+	var layout_row := HBoxContainer.new()
+	video_page.add_child(layout_row)
+	layout_row.add_child(Style.label("界面布局",23,Style.Print,true))
 	var layout_group := ButtonGroup.new()
-	for option_index in layout_choices.size():
-		var option := _button(video_page,"",0)
+	for index in 2:
+		var option := _button(layout_row, "新版对调" if index == 0 else "原版界面", 0)
 		layout_options.append(option)
 		option.toggle_mode = true
 		option.button_group = layout_group
-		option.button_pressed = DisplayOptions.swapped_ui == (option_index == 0)
-		option.accessibility_name = layout_choices[option_index][0]
-		option.tooltip_text = layout_choices[option_index][1]
-		option.size_flags_vertical = SIZE_EXPAND_FILL
-		var copy := VBoxContainer.new()
-		copy.mouse_filter = MOUSE_FILTER_IGNORE
-		copy.alignment = BoxContainer.ALIGNMENT_CENTER
-		copy.add_theme_constant_override("separation",6)
-		option.add_child(copy)
-		copy.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-		copy.offset_left = 106
-		copy.offset_right = -64
-		copy.add_child(Style.label(layout_choices[option_index][0],24,Style.Print,true))
-		copy.add_child(Style.label(layout_choices[option_index][1],19,Style.Paper))
-		option.draw.connect(_draw_layout_option.bind(option,option_index))
+		option.button_pressed = DisplayOptions.swapped_ui == (index == 0)
+		option.size_flags_horizontal = SIZE_EXPAND_FILL
+		option.tooltip_text = "展开装备栏时，技能在右列，装备与状态在底部" if index == 0 else "技能在底部，装备与状态在右列"
 		option.pressed.connect(func():
-			var wanted := option_index == 0
+			var wanted := index == 0
 			if wanted == DisplayOptions.swapped_ui: return
 			var saved := DisplayOptions.store_option("ui","swapped",wanted)
 			notice.text = "" if saved else "本次生效，尚未保存"
 			layout_changed.emit()
 		)
 
-func _draw_layout_option(button: Button, index: int) -> void:
-	var tone := Night.Gold if button.button_pressed else Night.Violet
-	var center := Vector2(53,button.size.y*.5)
-	var mark := Vector2(button.size.x-40,center.y)
-	button.draw_arc(mark,11,0,TAU,32,tone,2,true)
-	if button.button_pressed: button.draw_circle(mark,6,tone,true,-1,true)
-	var frame := Rect2(center-Vector2(18,13),Vector2(36,26))
-	button.draw_rect(frame,tone,false,2,true)
-	if index == 0:
-		# Swapped layout: tall skill column on the right, equipped strip at the bottom.
-		button.draw_line(Vector2(frame.end.x-12,frame.position.y),Vector2(frame.end.x-12,frame.end.y),tone,2,true)
-		button.draw_line(Vector2(frame.position.x,frame.end.y-7),Vector2(frame.end.x-12,frame.end.y-7),tone,2,true)
-	else:
-		# Original layout: equipped column on the right, skill bar along the bottom.
-		button.draw_line(Vector2(frame.end.x-10,frame.position.y),Vector2(frame.end.x-10,frame.end.y),tone,2,true)
-		button.draw_line(Vector2(frame.position.x,frame.end.y-7),Vector2(frame.end.x,frame.end.y-7),tone,2,true)
-		button.draw_line(Vector2(frame.end.x-10,frame.position.y),Vector2(frame.end.x-10,frame.end.y-7),tone,2,true)
+func _opacity_control(row: HBoxContainer, caption: String, axis: int) -> void:
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation",0)
+	row.add_child(column)
+	var header := HBoxContainer.new()
+	column.add_child(header)
+	var title := Style.label(caption,21,Style.Print,true)
+	title.size_flags_horizontal = SIZE_EXPAND_FILL
+	header.add_child(title)
+	var readout := Style.label("",21,Night.Gold)
+	header.add_child(readout)
+	var slider := HSlider.new()
+	opacity_sliders.append(slider)
+	slider.accessibility_name = caption
+	slider.custom_minimum_size.y = 48
+	slider.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	slider.value = DisplayOptions.hud_opacity[axis]
+	readout.text = "%d%%" % slider.value
+	slider.scrollable = false
+	slider.gui_input.connect(_wheel.bind(slider))
+	_style_slider(slider,Night.Gold)
+	slider.value_changed.connect(func(value: float):
+		readout.text = "%d%%" % value
+		DisplayOptions.hud_opacity[axis] = int(value)
+		opacity_changed.emit(DisplayOptions.hud_opacity)
+		_opacity_dirty = true
+		commit.start(0.35)
+	)
+	column.add_child(slider)
 
 func _draw_lighting(button: Button, level: int) -> void:
 	var tone := Night.Gold if button.button_pressed else Night.Violet
@@ -291,19 +329,15 @@ func _row(column: Container, key: StringName) -> void:
 	_restore[key] = pair[0] if pair[0] > 0 else 100
 	slider.scrollable = false
 	if not OS.has_feature("mobile"):
-		slider.tooltip_text = "滚轮 ±5%　Shift + 滚轮 ±1%　M 静音"
-		if key != &"Master": slider.tooltip_text += "　空格试听"
+		slider.tooltip_text = tr("滚轮 ±5%　Shift + 滚轮 ±1%　M 静音")
+		if key != &"Master": slider.tooltip_text += tr("　空格试听")
 	slider.gui_input.connect(_wheel.bind(slider))
 	slider.drag_started.connect(func():
 		_dragging = slider
 		if slider.value > 0: _restore[key] = slider.value
 	)
 	slider.drag_ended.connect(func(_changed): _dragging = null)
-	for state in ["grabber", "grabber_highlight"]:
-		slider.add_theme_icon_override(state, Dial)
-	slider.add_theme_stylebox_override("slider", Style.box(Style.Rim, Color.TRANSPARENT, 0, 4, 4))
-	for state in ["grabber_area", "grabber_area_highlight"]:
-		slider.add_theme_stylebox_override(state, Style.box(tone, Color.TRANSPARENT, 0, 4, 4))
+	_style_slider(slider,tone)
 	slider.draw.connect(func():
 		var x_tip := 12+(slider.size.x-24)*slider.ratio
 		if _playing == key:
@@ -329,7 +363,7 @@ func _row(column: Container, key: StringName) -> void:
 	var label := _button(row,"",82)
 	label.add_theme_font_size_override("font_size",18)
 	readouts[key] = label
-	label.tooltip_text = "恢复%s至 100%%" % caption
+	label.tooltip_text = tr("恢复%s至 100%%") % tr(caption)
 	label.pressed.connect(_set_level.bind(key,100,false))
 	mute.draw.connect(func():
 		var silent := mute.button_pressed or slider.value == 0
@@ -337,7 +371,7 @@ func _row(column: Container, key: StringName) -> void:
 	)
 	var refresh := func():
 		var silent := mute.button_pressed or slider.value == 0
-		mute.tooltip_text = ("取消静音" if silent else "静音") + " · " + caption
+		mute.tooltip_text = tr("取消静音" if silent else "静音") + " · " + tr(caption)
 		mute.accessibility_name = mute.tooltip_text
 		mute.queue_redraw()
 		slider.modulate.a = 0.52 if silent else 1.0
@@ -373,6 +407,13 @@ func _row(column: Container, key: StringName) -> void:
 		tests[key] = test
 	for control in row.get_children():
 		control.size_flags_vertical = SIZE_SHRINK_CENTER
+
+func _style_slider(slider: HSlider, tone: Color) -> void:
+	for state in ["grabber", "grabber_highlight"]:
+		slider.add_theme_icon_override(state, Dial)
+	slider.add_theme_stylebox_override("slider", Style.box(Style.Rim, Color.TRANSPARENT, 0, 4, 4))
+	for state in ["grabber_area", "grabber_area_highlight"]:
+		slider.add_theme_stylebox_override(state, Style.box(tone, Color.TRANSPARENT, 0, 4, 4))
 
 func _wheel(event: InputEvent, slider: HSlider) -> void:
 	if not event is InputEventMouseButton or not event.pressed: return
@@ -488,6 +529,9 @@ func _reset() -> void:
 	_apply_levels(snapshot)
 
 func _save() -> void:
+	if _opacity_dirty:
+		_opacity_dirty = not DisplayOptions.store_option("interface","hud_opacity",DisplayOptions.hud_opacity)
+		notice.text = "本次生效，尚未保存" if _opacity_dirty else ""
 	if not dirty: return
 	dirty = not Mix.save()
 	if dirty: push_warning("Could not save volume settings.")

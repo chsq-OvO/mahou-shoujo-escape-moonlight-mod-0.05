@@ -628,6 +628,7 @@ func _open_audio(origin: Button) -> void:
 	if hud.factory and hud.factory.has_method("apply_lighting"):
 		menu.lighting_changed.connect(Callable(hud.factory,"apply_lighting"))
 	if hud.factory: menu.interface_changed.connect(hud.factory.apply_interface)
+	menu.layout_changed.connect(hud.console._layout)
 	menu.opacity_changed.connect(hud.console.apply_opacity)
 	if hud.factory:
 		# The room's regular visibility update is paused during live preview.
@@ -758,6 +759,7 @@ func _open(trial: Control) -> bool:
 
 func _input(event: InputEvent) -> void:
 	if not hud.is_visible_in_tree(): return
+	if hud.console.portrait_view and hud.console.portrait_view.visible: return
 	# While the Moonlight panel is open above (or while this menu is hidden
 	# beneath it), only its own input handler may act on Esc/F8.
 	if hud.player and hud.player.cosmetic_ui:

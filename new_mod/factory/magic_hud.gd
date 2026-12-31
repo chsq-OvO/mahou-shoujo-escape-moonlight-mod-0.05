@@ -8,11 +8,12 @@ const Spell := Actor.Spell
 const Readout := preload("res://factory/spell_readout.gd")
 const Preview := preload("res://factory/action_preview.gd")
 const SpellSlot := preload("res://factory/spell_slot.gd")
-const ORDER_PATH := "user://spell_bar.cfg"
+const Session := preload("res://player/save_session.gd")
+var session: Session = Session.current
 const CARD_WIDTH := 230.0
 @onready var actor: Actor = $"../../../Player"
-@onready var encounter = $"../../../PatrolEncounter"
-@onready var survey = $"../../../Perception"
+@onready var encounter = get_node_or_null("../../../PatrolEncounter")
+@onready var survey = get_node_or_null("../../../Perception")
 @onready var device = $"../../../InputDevice"
 var cast := SpellSlot.new()
 var unlock := SpellSlot.new()
@@ -32,7 +33,7 @@ var last_invisibility_blocked := false
 var last_calming := false
 var last_cooldown_revision := -1
 var last_bolt_window := false
-var last_speed := -1.0
+var last_strength := -1
 const CommandFace := preload("res://factory/command_face.gd")
 const Style := CommandFace.Style
 var panel := PanelContainer.new()
@@ -76,9 +77,9 @@ func needs_two_rows() -> bool:
 func _row_gap() -> float:
 	return 2.0 if buttons.size() >= 9 else 4.0
 
-func minimum_row_width() -> float:
+func minimum_row_width(tile_width := SingleWidth) -> float:
 	var columns := ceili(buttons.size() * 0.5)
-	return maxf(320, columns * SingleWidth + (columns - 1) * _row_gap())
+	return maxf(320, columns * tile_width + (columns - 1) * _row_gap())
 
 # Keep the buttons in input order. Changing the arrangement preserves drag handles, focus and charges.
 func fit_row(available: float) -> Vector2:
@@ -201,7 +202,7 @@ func _ready() -> void:
 	bolt.charge_aimed.connect(actor.aim_touch_bolt)
 	bolt.charge_canceled.connect(actor.cancel_touch_bolt)
 	unlock.pressed.connect(_unlock)
-	survey.factory.spell_aim_changed.connect(func(previous, current):
+	if survey: survey.factory.spell_aim_changed.connect(func(previous, current):
 		if previous:
 			buttons[previous].aiming = false
 			if device.using_touch and _pointed == previous: _pointed = null
@@ -245,7 +246,7 @@ func _ready() -> void:
 	close.focus_mode = Control.FOCUS_NONE
 	close.text = "×"
 	close.tooltip_text = "收起详情"
-	close.pressed.connect(survey.close_detail)
+	if survey: close.pressed.connect(survey.close_detail)
 	finding_heading.add_child(close)
 	picture.custom_minimum_size = Vector2(92,56)
 	picture.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -279,21 +280,21 @@ func _ready() -> void:
 	actor.body.equipment_changed.connect(_labels)
 	actor.body.durability_changed.connect(_labels)
 	device.changed.connect(_number_slots)
-	survey.survey_changed.connect(_survey_changed)
-	survey.scanned.connect(_scan_feedback)
+	if survey:
+		survey.survey_changed.connect(_survey_changed)
+		survey.scanned.connect(_scan_feedback)
 	_restore_order()
 	_number_slots()
 
 func _restore_order() -> void:
 	var by_id := {}
 	for spell: Spell in buttons:
-		by_id[spell.resource_path.get_file().get_basename()] = buttons[spell]
+		by_id[spell.id] = buttons[spell]
 	var ids := PackedStringArray(by_id.keys())
 	ids.sort()
 	order_profile = ",".join(ids)
 	var config := ConfigFile.new()
-	if config.load(ORDER_PATH) != OK:
-		return
+	if SpellSlot.read_order(session,config) not in [OK,ERR_FILE_NOT_FOUND]: return
 	var saved: Variant = config.get_value("slots", order_profile, PackedStringArray())
 	if not saved is PackedStringArray or saved.size() != ids.size():
 		return
@@ -313,14 +314,8 @@ func _swap_slots(source: Button, destination: Button) -> void:
 	var order := PackedStringArray()
 	order.resize(buttons.size())
 	for spell: Spell in buttons:
-		order[buttons[spell].get_index()] = spell.resource_path.get_file().get_basename()
-	var config := ConfigFile.new()
-	var result := config.load(ORDER_PATH)
-	if result != OK and result != ERR_FILE_NOT_FOUND:
-		push_warning("Could not read spell bar preferences.")
-		return
-	config.set_value("slots", order_profile, order)
-	if config.save(ORDER_PATH) != OK:
+		order[buttons[spell].get_index()] = spell.id
+	if not SpellSlot.save_order(session, order_profile, order):
 		push_warning("Could not save spell bar preferences.")
 
 static func _slot_key_label(index: int) -> String:
@@ -334,23 +329,26 @@ func _number_slots() -> void:
 		readouts[spell].set_input(_slot_key_label(index) if numbered else "", device.show_action_names)
 	_labels()
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready(): _labels()
+
 func _labels() -> void:
 	last_availability.x = -1
 	_refresh_stats(true)
 
 func _refresh_stats(parts_changed := false) -> void:
 	# The inspector can query before the HUD process tick, including while the scene is paused.
-	var speed := actor.action_time_factor()
+	var strength := actor.current_strength
 	if last_sage != actor.sage_ready:
 		last_sage = actor.sage_ready
 		last_availability.x = -1
 		parts_changed = true
 	var penalty := Spell.pleasure_penalty(actor.cast_pleasure_fraction())
-	if not parts_changed and last_cast_penalty == penalty and last_speed == speed and last_proficiency == actor.magic_proficiency:
+	if not parts_changed and last_cast == actor.casting and last_cast_penalty == penalty and last_strength == strength and last_proficiency == actor.magic_proficiency:
 		return
 	last_cast_penalty = penalty
 	last_proficiency = actor.magic_proficiency
-	last_speed = speed
+	last_strength = strength
 	for spell: Spell in buttons:
 		var readout := readouts[spell]
 		if parts_changed:
@@ -363,31 +361,33 @@ func spell_readout(spell: Spell) -> Readout:
 	return readouts[spell]
 
 func _effect(spell: Spell) -> String:
-	if spell == Actor.PERCEPTION: return "发现视野内的隐藏物品和敌人携带的道具。"
-	if spell == Actor.BOLT: return "伤害 %d～%d，按住蓄力，松开发射。" % [actor.bolt_damage(0.0),actor.bolt_damage(1.0)]
-	if spell == Actor.UNLOCK: return "打开附近的门锁或选中的拘束具锁。"
-	if spell == Actor.Talents.REMOTE: return "打开视野内的门锁或身上的拘束具锁。"
-	if spell == Actor.Talents.BLADE:
-		var effect := "可直接切割 %d 次，不占道具栏。" if actor.build.skill(&"blade") >= 3 else "召唤的小刀可切割 %d 次。"
-		return effect % actor.blade_limit()
-	if spell == Actor.Talents.CALM: return "快感停止增长，10 秒内降至施法时的 20%。"
-	if spell == Actor.Talents.DAZZLE: return "使 1 米内无遮挡的敌人眩晕，连续命中效果递减。"
-	return actor.build.spell_hint(spell)
+	if spell == Actor.Talents.BLADE and actor.build.skill(&"blade") >= 3: return tr("可直接切割 %d 次，不占道具栏。") % actor.blade_limit()
+	if spell.brief:
+		var values := {}
+		if spell == Actor.Talents.BLADE: values.uses = actor.blade_limit()
+		elif spell == Actor.BOLT: values = {"low": actor.bolt_damage(0.0), "high": actor.bolt_damage(1.0)}
+		return tr(spell.text(spell.brief, values))
+	return tr(actor.build.spell_hint(spell))
 
 func describe_spell(preview: Preview, spell: Spell) -> void:
 	var readout := spell_readout(spell)
-	var cooldown := Readout.time_text(actor.spell_duration(spell))
-	var cast_time := "咏唱 " + Readout.time_text(readout.windup) if readout.windup > 0 else "瞬发"
-	var stats := "成功率 %s　%s　%s %s" % [readout.odds.text, cast_time,
-			"现身后冷却" if spell == Actor.Talents.INVISIBLE else ("效果结束后冷却" if spell == Actor.Talents.CALM else "冷却"), cooldown]
-	var badge := "%s　%d 魔力" % [readout.parts_text(spell), actor.spell_cost(spell)]
+	var cooldown := Readout.time_text(actor.spell_duration(spell, true))
+	var cast_time := tr("咏唱 ") + Readout.time_text(readout.windup) if readout.windup > 0 else tr("瞬发")
+	var stats := tr("成功率 %s　%s　%s %s") % [readout.odds.text, cast_time,
+			tr(spell.cooldown_after + "冷却"), cooldown]
+	var from_bar := preview.source == buttons[spell]
+	var price := readout.mana_cost
+	if spell.effect == Spell.Effect.UNLOCK:
+		price = _unlock_cost(spell, &"" if from_bar else $"../BodyInspector".selected)
+	var badge := readout.parts_text(spell)
+	if from_bar or price >= 0: badge += tr("　%s 魔力") % Spell.number_text(readout.mana_cost if from_bar else price)
 	var reason := ""
 	if preview.source.disabled:
 		if readout.method == Spell.Method.NONE: reason = readout.blocked_parts(spell)
-		elif actor.mana < actor.spell_cost(spell): reason = "魔力不足"
-		elif actor.cooldown_left(spell) > 0: reason = "冷却剩余 " + readout.clock.text
+		elif actor.mana < price and actor.casting != spell: reason = "魔力不足"
+		elif actor.cooldown_left(spell) > 0: reason = tr("冷却剩余 ") + readout.clock.text
 		elif actor.busy_for_spell(): reason = _cast_block()
-		elif spell == Actor.UNLOCK: reason = "附近没有可开启的锁"
+		elif price < 0: reason = actor.unlock_reason(price)
 		else: reason = actor.recast_block(spell)
 	var remaining := buttons[spell].remaining_hint()
 	if not remaining.is_empty(): stats += "\n" + remaining
@@ -395,7 +395,7 @@ func describe_spell(preview: Preview, spell: Spell) -> void:
 
 func _spell_hint(spell: Spell, readout: Readout) -> void:
 	var button := buttons[spell]
-	var lines := PackedStringArray([spell.resource_name])
+	var lines := PackedStringArray([tr(spell.resource_name)])
 	var index := button.get_index()
 	if not device.using_touch and index < Keys.spell_codes.size():
 		var key := _slot_key_label(index)
@@ -405,11 +405,11 @@ func _spell_hint(spell: Spell, readout: Readout) -> void:
 			key += " / View" if device.using_gamepad else " / L"
 		lines[0] += "　[" + key + "]"
 	lines.append(readout.summary_text)
-	var cooldown := Readout.time_text(actor.spell_duration(spell))
-	lines.append(("现身后冷却 " if spell == Actor.Talents.INVISIBLE else ("效果结束后冷却 " if spell == Actor.Talents.CALM else "冷却 ")) + cooldown)
+	var cooldown := Readout.time_text(actor.spell_duration(spell, true))
+	lines.append(tr(spell.cooldown_after + "冷却") + " " + cooldown)
 	lines.append(_effect(spell))
 	lines.append(readout.parts_hint(spell))
-	lines.append("拖动左上角换位" if device.using_touch or spell == Actor.BOLT else "拖动图标换位")
+	lines.append(tr("拖动左上角换位" if device.using_touch or spell == Actor.BOLT else "拖动图标换位"))
 	button.accessibility_description = "\n".join(lines)
 	if _shown == spell: _update_context(spell)
 
@@ -425,37 +425,47 @@ func _draw_context() -> void:
 	var readout := readouts[_shown]
 	var y := context.size.y * .5
 	var x := context.size.x - 162
-	readout.draw_requirements(context, Vector2(x, y), actor.mana)
+	readout.draw_requirements(context, Vector2(x, y), actor.mana if readout.low_mana else INF)
 	var at := Vector2(x + 105, y)
 	context.draw_arc(at, 6, 0, TAU, 24, CommandFace.Muted, 1.4, true)
 	context.draw_polyline(PackedVector2Array([at+Vector2(0,-4), at, at+Vector2(3,1)]), CommandFace.Muted, 1.4, true)
 	context.draw_string(CommandFace.BodyFont, at + Vector2(10, 5), Readout.seconds_label(readout.windup), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Style.Paper)
 
 func _unlock_target() -> Variant:
-	var fixture = survey.hud.prompt_target
-	if fixture and survey.factory.spell_lock_in_reach(fixture):
+	var fixture = get_parent().prompt_target
+	if survey and fixture and survey.factory.lock_in_reach(fixture) and fixture.allows_magic:
 		return fixture
 	var point: StringName = $"../BodyInspector".selected
-	var item := actor.body.binding_at(point)
+	var item := actor.body.effective_binding_at(point)
 	return point if item and not actor.body.covered_by_suit(point) and not actor.body.covered_by_tape(point) and item.locked_at(point) else null
 
+func _unlock_cost(spell: Spell, point: StringName = &"") -> int:
+	if point != &"": return actor.unlock_cost(spell, point)
+	if actor.casting == spell: return actor._paid_mana
+	# The advanced slot enters aiming mode. A selected restraint belongs to its own button.
+	if spell == Actor.Talents.REMOTE:
+		if actor.body.blindfold_level > 0 and not actor.can_touch_lock(): return Actor.LockBlock.BLINDFOLD
+		return actor.spell_cost(spell)
+	var target = _unlock_target()
+	if target is StringName: return actor.unlock_cost(spell, target)
+	return actor.unlock_cost(spell, &"", target)
+
 func _optional_cast(spell: Spell) -> void:
-	if spell in [Actor.Talents.BURST, Actor.Talents.REMOTE, Actor.Talents.BLINK] or (spell == Actor.Talents.DECOY and actor.build.skill(&"projection") >= 2):
+	if spell.aim_prompt and (spell != Actor.Talents.DECOY or actor.build.skill(&"projection") >= 2):
 		if survey.factory.aimed_spell == spell:
 			survey.factory.aimed_spell = null
 			return
 		survey.factory.aimed_spell = spell
-		var point_hint := "拖动瞄准，松手施放" if device.using_touch else "点选爆发位置"
-		survey.hud.event_log.record("点选替身位置" if spell == Actor.Talents.DECOY else "点选闪现落点" if spell == Actor.Talents.BLINK else (point_hint if spell == Actor.Talents.BURST else "点选视野内的锁"), &"spell")
+		survey.hud.event_log.record("拖动瞄准，松手施放" if spell == Actor.Talents.BURST and device.using_touch else spell.aim_prompt, &"spell")
 	else:
-		survey.factory.aimed_spell = null
+		if survey: survey.factory.aimed_spell = null
 		actor.cast_spell(spell)
 
 func _unlock() -> void:
-	if actor.unlock_spell() == Actor.Talents.REMOTE:
+	if survey and actor.unlock_spell() == Actor.Talents.REMOTE:
 		_optional_cast(Actor.Talents.REMOTE)
 		return
-	survey.factory.aimed_spell = null
+	if survey: survey.factory.aimed_spell = null
 	var target = _unlock_target()
 	if target is Node2D:
 		survey.factory.try_interact(target, &"mouth_nudge", true)
@@ -468,14 +478,14 @@ func _process(_delta: float) -> void:
 	cut_anchor.visible = is_instance_valid(actor.tow_source) and survey.factory.lines.can_cut_anchor()
 	if cut_anchor.visible:
 		cut_anchor.global_position = actor.get_global_transform_with_canvas().origin + Vector2(-cut_anchor.size.x*.5,46)
-	if survey.selected_line: _sync_line()
+	if survey and survey.selected_line: _sync_line()
 	_refresh_stats()
 	bolt_pending.visible = actor.bolt_pending
 	var active := actor.casting
-	var current: Spell = active if active in buttons else survey.factory.aimed_spell
+	var current: Spell = active if active in buttons else (survey.factory.aimed_spell if survey else null)
 	if not current: current = _pointed
 	var locked := actor.busy_for_spell()
-	var has_target := not locked and actor.mana >= actor.spell_cost(Actor.UNLOCK) and buttons.has(Actor.UNLOCK) and _unlock_target() != null
+	var has_target := not locked and buttons.has(Actor.UNLOCK) and _unlock_cost(Actor.UNLOCK) >= 0
 	# Costs are whole numbers. Equipment and durability changes invalidate this snapshot in _labels.
 	var state := Vector4i(floori(actor.mana), int(locked), int(has_target), actor.magic_knife_count())
 	var calming := actor.pleasure.calm_left > 0.0
@@ -485,8 +495,7 @@ func _process(_delta: float) -> void:
 			or last_cooldown_revision != actor.cooldown_revision or last_bolt_window != bolt_window)
 	if changed:
 		last_bolt_window = bolt_window
-		if last_cooldown_revision != actor.cooldown_revision and buttons.has(Actor.Talents.BLINK):
-			_spell_hint(Actor.Talents.BLINK, readouts[Actor.Talents.BLINK])
+		var cooldown_changed := last_cooldown_revision != actor.cooldown_revision
 		last_cooldown_revision = actor.cooldown_revision
 		last_invisibility_blocked = invisibility_blocked
 		last_calming = calming
@@ -494,9 +503,12 @@ func _process(_delta: float) -> void:
 		last_cast = active
 		for spell: Spell in buttons:
 			var readout := readouts[spell]
+			if cooldown_changed: _spell_hint(spell, readout)
 			readout.set_low_mana(actor.mana < actor.spell_cost(spell) and active != spell)
 			var unavailable := locked or readout.low_mana or readout.method == Spell.Method.NONE
+			if _field_only(spell): unavailable = true
 			if spell == Actor.UNLOCK and not has_target: unavailable = true
+			if spell == Actor.Talents.REMOTE and _unlock_cost(spell) < 0: unavailable = true
 			if spell != Actor.BOLT or not bolt_window:
 				unavailable = unavailable or not actor.recast_block(spell).is_empty()
 			# Keep the held bolt enabled until its release event.
@@ -504,22 +516,23 @@ func _process(_delta: float) -> void:
 			if spell != active:
 				readout.display_clock(actor, spell)
 	if current != _shown or (changed and current): _update_context(current)
-	context.visible = current != null and not survey.hud.action_strip.visible
+	context.visible = current != null and not get_parent().action_strip.visible
 	if active and readouts.has(active):
 		readouts[active].display_clock(actor, active)
 	# The cast bar temporarily owns the same edge when refreshing an effect.
-	_remaining(Actor.Talents.DECOY, encounter.decoy_left, encounter.decoy_duration())
-	_remaining(Actor.Talents.INVISIBLE, actor.invisible_left, Actor.INVISIBLE_SECONDS)
+	if encounter: _remaining(Actor.Talents.DECOY, encounter.decoy_left)
+	_remaining(Actor.Talents.INVISIBLE, actor.invisible_left)
 	if not changed and (not actor.spell_cooldowns.is_empty() or actor.invisible_cooldown > 0.0):
 		for spell: Spell in buttons:
 			if spell != active and actor.cooldown_left(spell) > 0.0:
 				readouts[spell].display_clock(actor, spell)
-	_remaining(Actor.Talents.CALM, actor.pleasure.calm_left, Actor.Pleasure.CALM_SECONDS)
-	_remaining(Actor.MUSCLE, actor.muscle_uses, Actor.MUSCLE_USES, true)
+	_remaining(Actor.Talents.CALM, actor.pleasure.calm_left)
+	_remaining(Actor.MUSCLE, actor.muscle_uses)
 
-func _remaining(spell: Spell, left: float, full: float, charges := false) -> void:
+func _remaining(spell: Spell, left: float) -> void:
 	if buttons.has(spell):
-		buttons[spell].set_remaining(0.0 if spell == actor.casting else left, full, charges)
+		var full: float = encounter.decoy_duration() if spell == Actor.Talents.DECOY else maxf(spell.duration, spell.uses)
+		buttons[spell].set_remaining(0.0 if spell == actor.casting else left, full, spell.uses > 0)
 
 func _spell_input(event: InputEvent, spell: Spell) -> void:
 	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT: return
@@ -537,21 +550,32 @@ func _cast_block() -> String:
 	var recovery := actor.recovery_block(Actor.Recovery.ACTIVE)
 	return recovery if not recovery.is_empty() else "动作进行中"
 
-func report_unavailable(spell: Spell) -> void:
+func _field_only(spell: Spell) -> bool:
+	return not survey and spell not in [actor.unlock_spell(), Actor.Talents.MUSCLE, Actor.Talents.CALM, Actor.Talents.INVISIBLE]
+
+func report_unavailable(spell: Spell, point: StringName = &"") -> void:
+	if _field_only(spell):
+		get_parent().event_log.spell_blocked(spell, "仅限工厂")
+		return
 	# Disabled slots must not start a cast or release an already charging bolt.
 	var readout := spell_readout(spell)
-	var history = survey.hud.event_log
+	var history = get_parent().event_log
 	var reason := actor.recast_block(spell)
-	if readout.method == Spell.Method.NONE or actor.mana < actor.spell_cost(spell) or actor.cooldown_left(spell) > 0:
+	var price: float = _unlock_cost(spell, point) if spell.effect == Spell.Effect.UNLOCK else actor.spell_cost(spell)
+	var low := actor.mana < price and actor.casting != spell
+	if point == &"" and (readout.method == Spell.Method.NONE or low or actor.cooldown_left(spell) > 0):
 		readout.flash_restriction()
 	if readout.method == Spell.Method.NONE:
 		history.spell_result(spell, Spell.Result.NO_METHOD, Spell.Method.NONE)
-	elif actor.mana < actor.spell_cost(spell):
-		history.spell_result(spell, Spell.Result.NO_MANA, Spell.Method.NONE)
+	elif low:
+		if spell.effect == Spell.Effect.UNLOCK: history.spell_blocked(spell, actor.unlock_reason(price))
+		else: history.spell_result(spell, Spell.Result.NO_MANA, Spell.Method.NONE)
 	elif not reason.is_empty():
 		history.spell_blocked(spell, "冷却中" if actor.cooldown_left(spell) > 0 else reason)
 	elif actor.busy_for_spell():
 		history.spell_blocked(spell, _cast_block())
+	elif price < 0:
+		history.spell_blocked(spell, actor.unlock_reason(price))
 	else:
 		history.spell_result(spell, Spell.Result.NO_TARGET, Spell.Method.NONE)
 
@@ -577,6 +601,7 @@ func _sync_line() -> void:
 	unfasten.visible = network.release_point().is_finite()
 	power.visible = device.kind != 0
 	if not power.visible: return
+	if line_height.mask != device.height: line_height.set_range(device.height)
 	var live: bool = network.active(device)
 	var status := "冷却" if device.cooldown > 0 else ("通电" if live else "断电")
 	if power.text != status:
@@ -607,7 +632,7 @@ func _survey_changed() -> void:
 			picture.texture = entry.key.icon
 			title.text = entry.key.inventory_label()
 			if not entry.key.stackable() and not entry.key.reusable:
-				detail.text += "　耐久 " + entry.key.wear_label()
+				detail.text += tr("　耐久 ") + entry.key.wear_label()
 		elif entry.key is Node or entry.key is Rect2 or entry.key is StringName:
 			info = survey.factory.describe_fixture(entry.key, false)
 			title.text = info[0]
@@ -636,10 +661,10 @@ func _survey_changed() -> void:
 		panel.reset_size()
 
 func _scan_feedback(count: int) -> void:
-	var summary := "新发现 %d 项" % count if count > 0 else "没有新发现"
+	var summary := tr("新发现 %d 项") % count if count > 0 else tr("没有新发现")
 	if survey.restored_view:
-		summary = "视野已恢复" + ("，" + summary if count > 0 else "")
-	survey.hud.event_log.record("%s · %s" % [Actor.PERCEPTION.resource_name, summary], &"spell", summary, CommandFace.spell_texture(Actor.PERCEPTION))
+		summary = tr("视野已恢复，%s") % summary if count > 0 else tr("视野已恢复")
+	survey.hud.event_log.record("%s · %s" % [tr(Actor.PERCEPTION.resource_name), summary], &"spell", summary, CommandFace.spell_texture(Actor.PERCEPTION))
 
 func _input(event: InputEvent) -> void:
 	if device.using_touch and (event is InputEventScreenTouch or event is InputEventMouseButton) and event.pressed:
@@ -667,6 +692,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not survey: return
 	if event.is_action_pressed("ui_cancel") and panel.visible and not survey.factory.aimed_spell:
 		survey.close_detail()
 		get_viewport().set_input_as_handled()

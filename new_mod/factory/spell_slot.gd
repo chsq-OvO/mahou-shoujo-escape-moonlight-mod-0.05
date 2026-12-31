@@ -189,7 +189,7 @@ func set_remaining(left: float, full: float, charges: bool) -> void:
 
 func remaining_hint() -> String:
 	if _remaining <= 0.0: return ""
-	return ("剩余 %d 次" if _charges else "剩余 %d 秒") % ceili(_remaining)
+	return tr("剩余 %d 次" if _charges else "剩余 %d 秒") % ceili(_remaining)
 
 func pulse() -> void:
 	if _cast_tween: _cast_tween.kill()
@@ -230,7 +230,31 @@ func _draw() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_DRAG_END:
 		_clear_target()
-	elif what == NOTIFICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+	elif what in [NOTIFICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED]:
 		_clear_press()
-		if is_inside_tree() and get_viewport().gui_get_drag_data() == self:
-			get_viewport().gui_cancel_drag()
+
+# The session owns its order. Mirror each save separately so opening another
+# copy of the same profile cannot inherit unsaved changes from this run.
+const ORDER_PATH := "user://spell_bar.cfg"
+const Session := preload("res://player/save_session.gd")
+
+static func read_order(session: Session, cfg: ConfigFile) -> Error:
+	if session and session.files.has("bar"): return session.read(cfg,"bar")
+	var status := cfg.load(ORDER_PATH)
+	if status not in [OK, ERR_FILE_NOT_FOUND]: return status
+	if session:
+		for section in cfg.get_sections():
+			if section != "slots": cfg.erase_section(section)
+		session.store("bar",cfg)
+	return status
+
+static func save_order(session: Session, profile: String, order: PackedStringArray) -> bool:
+	var cfg := ConfigFile.new()
+	if read_order(session,cfg) not in [OK,ERR_FILE_NOT_FOUND]: return false
+	cfg.set_value("slots",profile,order)
+	if not session: return cfg.save(ORDER_PATH) == OK
+	if not session.store("bar",cfg): return false
+	var mirror := ConfigFile.new()
+	if mirror.load(ORDER_PATH) not in [OK,ERR_FILE_NOT_FOUND]: return false
+	mirror.set_value("run_%d" % session.number,profile,order)
+	return mirror.save(ORDER_PATH) == OK
