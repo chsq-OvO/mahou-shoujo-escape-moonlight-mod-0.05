@@ -44,7 +44,7 @@ func _sig(b) -> String:
 		var it = (w as Dictionary).get(StringName(k))
 		if it == null:
 			continue
-		s += "%s=%d:a%s:n%s:d%s:l%s;" % [k, int(it.get("kind", -1)), str(it.get("advanced", false)), str(it.get("navy", false)), str(it.get("dildo_gag", false)), str(it.get("level", 0))]
+		s += "%s=%d:a%s:n%s:d%s:l%s;" % [k, int(it.kind), str(it.advanced), str(it.navy), str(it.dildo_gag), str(it.level)]
 	var up = b.get("upper_rope")
 	var us := "none"
 	if up != null:
@@ -108,25 +108,25 @@ func _test_k9_shield() -> void:
 	shield.wear_garter()
 	test_body.cosmetic_block_source = shield
 	var paw := Binding.new(Binding.Kind.K9_HIND)
-	_check(not test_body._commit_binding(&"thigh_root", paw) and test_body._worn.is_empty(), "shield rejects a direct K9 hind paw commit")
+	_check(not test_body.commit_binding(&"thigh_root", paw) and test_body._worn.is_empty(), "shield rejects a direct K9 hind paw commit")
 	Distribution.opening(rules, test_body, rng)
 	_check(test_body._worn.is_empty() and rng.state == initial, "blocked opening gives no partial K9 kit")
 	var cuff := Binding.new(Binding.Kind.HANDCUFFS)
-	test_body._commit_binding(&"wrist", cuff)
+	test_body.commit_binding(&"wrist", cuff)
 	var result := Distribution.fit(test_body, rules, rng)
 	_check(result == &"" and test_body._worn.size() == 1 and test_body.binding_at(&"wrist") == cuff and rng.state == initial, "blocked hind paw protects the whole patrol fitting including earlier wrist cleanup")
 	var suit := Binding.new(Binding.Kind.LATEX_SUIT)
-	test_body._commit_binding(Binding.SUIT_FRONT, suit)
+	test_body.commit_binding(Binding.SUIT_FRONT, suit)
 	var queue := Distribution.custody_slots(test_body, rules, rng, true)
 	_check(queue.is_empty() and test_body.binding_at(Binding.SUIT_FRONT) == suit and test_body.binding_at(&"wrist") == cuff and rng.state == initial, "blocked iron custody keeps suit and original gear before queue creation")
-	test_body._remove_binding(Binding.SUIT_FRONT)
-	shield._remove_binding(&"thigh_root")
+	test_body.remove_binding(Binding.SUIT_FRONT)
+	shield.remove_binding(&"thigh_root")
 	shield.equip_egg(&"vagina_inner", 2)
 	shield.equip_egg(&"anus_inner", 2)
-	shield._remove_binding(Binding.EGG_SLOTS[0])
+	shield.remove_binding(Binding.EGG_SLOTS[0])
 	_check(Distribution.fit(test_body, rules, rng) == &"" and test_body.binding_at(&"wrist") == cuff and rng.state == initial, "shield on second accessory blocks the first paw and tail too")
-	shield._remove_binding(Binding.EGG_SLOTS[1])
-	shield._commit_binding(&"neck", Binding.new(Binding.Kind.COLLAR))
+	shield.remove_binding(Binding.EGG_SLOTS[1])
+	shield.commit_binding(&"neck", Binding.new(Binding.Kind.COLLAR))
 	_check(Distribution.fit(test_body, rules, rng) != &"" and Distribution.A.front(test_body) and Distribution.A.hind(test_body), "unrelated shield slot permits the normal K9 fitting")
 	TermsScript.active = previous
 	test_body.free()
@@ -137,7 +137,7 @@ func _test_k9_shield() -> void:
 	tail.egg_site = &"anus_inner"
 	tail.motor.configure(1)
 	var slot: StringName = Binding.EGG_SLOTS[0]
-	var fitted: bool = cosmetic._commit_binding(slot, tail)
+	var fitted: bool = cosmetic.commit_binding(slot, tail)
 	_pick_wear("eggs", 0)
 	var info := _row_worn_info("eggs")
 	_check(fitted and info.count == 1 and info.get("capacity") == 2, "K9 tail occupies a slot without counting as a regular egg")
@@ -363,8 +363,8 @@ func _test_k9_workshop() -> void:
 	_pick("k9_hind", hind_plus_i)
 	_pick("k9_tail", tail_i4)
 	_pick_wear("k9_front", plus_i)
-	b._erase_equipment(&"armbinder", &"")
-	b._refresh_equipment()
+	b.erase_equipment(&"armbinder", &"")
+	b.settle_equipment()
 	_check(b.binding_at(&"armbinder") == null and b.binding_at(&"thigh_root") != null, "front paw removed directly to simulate a partial K9 set")
 	_pick("k9_front", light_i)
 	_on_wear("k9_front")
@@ -606,7 +606,7 @@ func _run_selftest() -> void:
 		if not (("%d级" % int(o["grade"])) in t and ("日式" in t or "箱式" in t) and ("缚" in t)):
 			upper_ok = false
 	_check(upper_ok, "upper options show grade/colour/combination in their labels")
-	_check(rows["mouth"]["spec"]["options"].size() == 10, "mouth keeps our 10 options")
+	_check(rows["mouth"]["spec"]["options"].size() == 13, "mouth keeps 10 legacy options and adds 3 harness variants")
 	_check(rows["chest"]["spec"]["options"].size() == 6, "chest keeps material/colour-specific 6 options")
 	_check(rows["armbinder"]["spec"]["options"].size() == 5, "armbinder keeps our 5 options")
 	_check(rows["eggs"]["spec"]["options"].size() == 2, "egg row keeps both placement choices")
@@ -645,7 +645,7 @@ func _run_selftest() -> void:
 	_cycle_option("mouth", 1)
 	var m1: int = rows["mouth"]["picker"].selected
 	_cycle_option("mouth", -1)
-	_check(m1 == posmod(m0 + 1, 10) and rows["mouth"]["picker"].selected == m0, "card arrows cycle options forward and back")
+	_check(m1 == posmod(m0 + 1, 13) and rows["mouth"]["picker"].selected == m0, "card arrows cycle options forward and back")
 	_select_tab("trainer")
 
 	# search filters rows by name and restores
@@ -692,8 +692,8 @@ func _run_selftest() -> void:
 	_check(actor.body.is_worn(&"mouth") and actor.body.is_worn(&"neck"), "earlier allowed real fittings remain after a blocked fitting")
 	_check(_sig(cosmetic) == c_sig, "blocked/allowed real fittings did not alter the appearance twin")
 	# same-slot blocking continues to block even when the slot was cleared again
-	actor.body._erase_equipment(&"eyes", &"removed")
-	actor.body._refresh_equipment()
+	actor.body.erase_equipment(&"eyes", &"removed")
+	actor.body.settle_equipment()
 	actor.body.equip_binding(&"eyes", Binding.Kind.BLINDFOLD)
 	_check(not actor.body.is_worn(&"eyes"), "re-applying to an appearance-occupied slot remains blocked")
 	# garter / wand share the thigh-root target; both paths must honour it
@@ -751,7 +751,7 @@ func _run_selftest() -> void:
 		if mi == null or int(mi.kind) != int(mo["kind"]) or bool(mi.dildo_gag) != bool(mo.get("dildo", false)):
 			mouth_ok = false
 			_st("  mouth option mismatch i=%d sig=%s" % [i, _sig(cosmetic)])
-	_check(mouth_ok, "all 10 mouth options wear and map correctly on the twin")
+	_check(mouth_ok, "all 13 mouth options wear and map correctly on the twin")
 	var chest_ok := true
 	var chest_opts: Array = rows["chest"]["spec"]["options"]
 	for i in chest_opts.size():
@@ -814,7 +814,9 @@ func _run_selftest() -> void:
 	_check(upper_all_ok, "all 18 upper options wear on the real body and map back to their index")
 	_clear_body(actor.body)
 	_clear_body(cosmetic)
+	_test_interface_005()
 	_test_garter_clear()
+	_test_catalog_005()
 	_test_k9_shield()
 	_test_k9_workshop()
 	_test_trainer_004()
@@ -871,9 +873,8 @@ func _run_selftest() -> void:
 	_check(float(p.overdrive_left) == 0.0, "trainer extra: overdrive off clears timer")
 	var coin_slot: int = trainer._live_slot()
 	var coin_path: String = trainer._coins_cfg_path(coin_slot)
-	_check(coin_slot == TrainerScript.Progress.active_slot and coin_path == TrainerScript.Progress.profile_path(TrainerScript.Progress.storage_path, coin_slot) and trainer._read_cfg_coins(coin_path) is int, "trainer coin helpers resolve the active slot save path")
+	_check(coin_slot == TrainerScript.Progress.active_slot and coin_path == TrainerScript.Slots.path(TrainerScript.Progress.Session.current.number) and trainer._read_cfg_coins(coin_path) is int, "trainer coin helpers resolve the active slot save path")
 	# 抽奖币：单次 +100（不再是 99999 的开关），可清空为 0；内存档（结算源）与存档文件都要改。跑完还原
-	var coin_raw: PackedByteArray = FileAccess.get_file_as_bytes(coin_path)
 	var coins_before: int = trainer._read_cfg_coins(coin_path)
 	var coin_run = trainer._run_progress()
 	var live_before: int = -1
@@ -888,14 +889,8 @@ func _run_selftest() -> void:
 	_check(trainer._read_cfg_coins(coin_path) == coins_before + 200 and coin_run != null and int(coin_run.get("archive")["coins"]) == live_before + 200, "trainer coin card: repeated presses stack +100 each")
 	trainer._coins_change(0, true)
 	_check(trainer._read_cfg_coins(coin_path) == 0 and coin_run != null and int(coin_run.get("archive")["coins"]) == 0, "trainer coin card: clear resets coins to 0 (in-run progress and save file)")
-	if coin_run != null:
-		var live_ar2: Dictionary = coin_run.get("archive")
-		live_ar2["coins"] = live_before
-	if coin_raw.size() > 0:
-		var coin_back := FileAccess.open(coin_path, FileAccess.WRITE)
-		if coin_back != null:
-			coin_back.store_buffer(coin_raw)
-			coin_back.close()
+	trainer._coins_change(live_before, false)
+	_check(coin_run.archive.coins == live_before and trainer._read_cfg_coins(coin_path) == coins_before and not coin_run._ledger.locked(), "restore wallet through checked session")
 	trainer._all(false)
 
 	# ---- old v3 cosmetic configs migrate in place ----------------------------
@@ -944,4 +939,121 @@ func _run_selftest() -> void:
 	_clear_body(cosmetic)
 	get_tree().paused = false
 	await get_tree().process_frame
-	get_tree().quit()
+	get_tree().quit(int(_st_fail != 0))
+
+func _test_catalog_005() -> void:
+	var initial_shock := Options.shock_collar_enabled
+	Options.shock_collar_enabled = true
+	_select_category("body")
+	var represented := {}
+	for row in rows.values():
+		for option in row.spec.options:
+			if option.has("kind"): represented[option.kind] = true
+	# Special rows use placement/grade rather than a kind. The other four
+	# pieces are installed with their parent and have no independent slot.
+	for kind in [Binding.Kind.UPPER_ROPE, Binding.Kind.VIBRATION_EGG, Binding.Kind.SHOULDER_STRAP,
+			Binding.Kind.REINFORCEMENT_BELT, Binding.Kind.JACKET_BAND, Binding.Kind.PLUG_CORE]:
+		represented[kind] = true
+	for kind in Binding.Kind.values():
+		_check(represented.has(kind),"catalog " + Binding.Kind.find_key(kind))
+	for kind in [Binding.Kind.HARNESS_BIT, Binding.Kind.HARNESS_OPENER, Binding.Kind.HARNESS_PLUG, Binding.Kind.SHOCK_COLLAR, Binding.Kind.CLASSIC_INSERT]:
+		var key := "neck" if kind == Binding.Kind.SHOCK_COLLAR else ("insert" if kind == Binding.Kind.CLASSIC_INSERT else "mouth")
+		var row: Dictionary = rows[key]
+		var label: String = Binding.Traits.row(kind).name
+		var index: int = row.spec.options.find_custom(func(opt): return opt.kind == kind)
+		_search_edit.text = label
+		_select_category(_row_category(key))
+		_check(index >= 0 and row.line.visible, "filter " + label)
+		if index < 0: continue
+		for layer in [MODE_REAL,MODE_PURE]:
+			_clear_body(cosmetic)
+			_clear_body(actor.body)
+			_set_mode(layer)
+			var target = _target_body()
+			var slot: StringName = row.spec.slot
+			_pick_wear(key,index)
+			_check(target.is_worn(slot) and target.binding_at(slot).kind == kind, "wear %d "%layer + label)
+			_save_preset(3)
+			_on_remove(key)
+			_check(not target.is_worn(slot), "remove " + label)
+			_load_preset(3)
+			_check(target.is_worn(slot) and target.binding_at(slot).kind == kind, "preset " + label)
+			var layer_state := _snapshot_state(target)
+			_clear_body(target)
+			_check(_restore_snapshot(target,layer_state) and target.is_worn(slot) and target.binding_at(slot).kind == kind, "snapshot %d "%layer + label)
+			if layer == MODE_PURE:
+				_save_state()
+				_clear_body(target)
+				_check(_load_state() and target.is_worn(slot) and target.binding_at(slot).kind == kind, "state " + label)
+		if key == "neck":
+			var option: Dictionary = row.spec.options[index]
+			var snap := _snapshot_state(cosmetic)
+			Options.shock_collar_enabled = false
+			_apply_filter()
+			_check(not row.line.visible and row.picker.item_count == index, "disabled shock collar hidden")
+			_restore_snapshot(cosmetic,snap)
+			_check(not cosmetic.is_worn(&"neck") and not _wear_option(row.spec,option,cosmetic) and not _wear_option(row.spec,option,actor.body), "disabled shock collar cannot be restored or equipped")
+	_clear_body(cosmetic)
+	_clear_body(actor.body)
+	Options.shock_collar_enabled = initial_shock
+	_search_edit.text = ""
+	_select_category("all")
+	_set_mode(MODE_REAL)
+	_delete_preset(3)
+
+
+func _test_interface_005() -> void:
+	var stage = actor.get_parent()
+	var panel = stage.get_node("Overlay/Location/CommandPanel")
+	var bar = panel.spells
+	var old_layout := Options.swapped_ui
+	var old_fold: bool = panel.Playfield.folded
+	var old_magic: int = actor.magic_proficiency
+	for rank in [4,5,10,0,5]:
+		actor.magic_proficiency = rank
+		_check(actor.inventory.pockets.size() == 8 and panel.bag.pocket_row.visible == (rank >= 5) and panel.bag.upper_pocket_row.visible == (rank >= 5), "eight pockets threshold %d" % rank)
+	_check([actor.Inventory.pocket_capacity(0),actor.Inventory.pocket_capacity(5),actor.Inventory.pocket_capacity(10)] == [2,3,4],"official departure limits")
+	actor.magic_proficiency = old_magic
+	_check(Options.store_option("ui","swapped",true) and Options._saved_layout(),"swapped persisted")
+	panel._fold_panel(false)
+	_check(panel.anatomy.get_parent() == panel and panel.worn_grid.horizontal and bar.actions.position.x >= panel.size.x-292 and not bar.actions.get_global_rect().intersects(panel.anatomy.get_global_rect()),"swapped spells and worn grid")
+	_check(bar._columns == (1 if bar.buttons.size() <= 5 else 2) and bar._span_last == (bar.buttons.size()>5 and bar.buttons.size()%2==1),"skill grid columns and span")
+	panel._fold_panel(true)
+	_check(not panel.worn_grid.horizontal and bar.actions.position.y > panel.size.y*.5,"fold returns spells to bottom")
+	Options.store_option("ui","swapped",old_layout)
+	panel._fold_panel(old_fold)
+	panel._open_portrait_view()
+	panel._zoom_big_portrait(5)
+	_check(panel.portrait_view.visible and is_equal_approx(panel.big_zoom,2.8),"portrait zoom limit")
+	panel._rotate_big_portrait()
+	_check(not is_zero_approx(panel.portrait_big.rotation_degrees),"independent portrait rotation")
+	panel._close_portrait_view()
+	var menu = preload("res://factory/talent_menu.gd").new()
+	add_child(menu)
+	menu._open_order()
+	_check(menu.order_tiles.size() == bar.buttons.size() and menu.order_button.text == "技能栏顺序","order page matches loadout")
+	var first = bar.actions.get_child(0)
+	var second = bar.actions.get_child(1)
+	menu._swap_bar(menu.order_tiles[0],menu.order_tiles[1])
+	bar._restore_order()
+	_check(bar.actions.get_child(0) == second,"talent drag reflected in HUD")
+	bar._swap_slots(second,first)
+	_check(menu._bar_spells_in_order()[0].id == bar.buttons.find_key(first).id,"HUD drag reflected in talent order")
+	menu.queue_free()
+	var origin: Vector2 = actor.global_position
+	var device := preload("res://factory/line_traps.gd").Device.new()
+	device.strip = Rect2(origin+Vector2.RIGHT*2,Vector2.RIGHT*50)
+	stage.lines.devices.append(device)
+	for kind in [0,1]:
+		device.kind = kind
+		var target = stage._nearest_aim_target(origin,5)
+		_check(target != null and target.line == device and target.point == device.strip.position, "visible endpoint kind %d" % kind)
+		device.cooldown = 1
+		target = stage._nearest_aim_target(origin,5)
+		_check(target == null or target.line != device,"skip cooldown")
+		device.cooldown = 0
+		device.spent = true
+		target = stage._nearest_aim_target(origin,5)
+		_check(target == null or target.line != device,"skip dismantled")
+		device.spent = false
+	stage.lines.devices.erase(device)

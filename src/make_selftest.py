@@ -1,10 +1,127 @@
-# -*- coding: utf-8 -*-
+"""Prepare disposable Godot projects and run checks without changing upstream."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 import os
-root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-host = open(os.path.join(root, "new_mod", "factory", "cosmetic_restraints.gd"), encoding="utf-8").read()
-tests = open(os.path.join(root, "selftest", "tests.gd"), encoding="utf-8").read()
-out = host.rstrip() + "\n" + tests
-os.makedirs(os.path.join(root, "selftest", "compiled"), exist_ok=True)
-path = os.path.join(root, "selftest", "cosmetic_restraints_selftest.gd")
-open(path, "w", encoding="utf-8", newline="\n").write(out)
-print(path, "lines", out.count("\n") + 1)
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+
+REPO = Path(__file__).resolve().parents[1]
+BASE = REPO.parent
+UP = BASE / "upstream_0.05fix_src"
+ST = BASE / "staging"
+OUT = BASE / "out_accept"
+GAME = ST / "game"
+CLEAN = ST / "clean"
+GODOT = next((BASE.parent / "godot_env/editor").glob("*console.exe"))
+SUITE = "rooms items spells restraints hud_refresh save_stock rpg_saves autosave legacy_conversion profile_transfer portable_progress".split()
+sys.path.insert(0, str(REPO / "selftest"))
+import ui_probes
+
+
+def execute(name, path, args):
+    sandbox = ST / ("test_" + name + "_" + str(os.getpid()))
+    sandbox.mkdir(exist_ok=True)
+    log = OUT / (name + ".log")
+    with log.open("wb") as stream:
+        proc = subprocess.run([GODOT, "--headless", "--path", path, *args],
+                              cwd=sandbox, env=dict(os.environ, APPDATA=str(sandbox)),
+                              stdout=stream, stderr=subprocess.STDOUT, timeout=480)
+    (OUT / (name + ".exit")).write_text(str(proc.returncode))
+    text = log.read_text(encoding="utf-8", errors="replace")
+    print(name, proc.returncode, text.strip().split("\n")[-1:], flush=True)
+    if proc.returncode or "ERROR:" in text or "Invalid call" in text or "[MSTEST] FAIL" in text:
+        raise RuntimeError(str(log))
+    return text
+
+
+def prepare():
+    for path in (CLEAN, GAME):
+        if path.exists() and (path.is_junction() or path.is_symlink()):
+            raise RuntimeError(str(path))
+        if not path.exists():
+            shutil.copytree(UP, path, ignore=shutil.ignore_patterns(".godot", ".git"))
+        for source in UP.rglob("*.gd"):
+            dest = path / source.relative_to(UP)
+            dest.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))
+        try:
+            import certifi
+            pem = Path(certifi.where()).as_posix()
+            (path / "override.cfg").write_text(f'[network]\ntls/certificate_bundle_override="{pem}"\n',encoding="utf-8")
+        except ImportError:
+            pass
+        if not (path / ".godot/global_script_class_cache.cfg").exists():
+            execute("import_" + path.name, path, ["--import"])
+        for source in (REPO / "new_mod").rglob("*.gd"):
+            rel = source.relative_to(REPO / "new_mod")
+            if path == CLEAN:
+                if not (UP / rel).exists():
+                    (path / rel).unlink(missing_ok=True)
+            else:
+                (path / rel).parent.mkdir(exist_ok=True, parents=True)
+                shutil.copyfile(source, path / rel)
+        shutil.copyfile(REPO / "selftest/legacy_zip.gd", path / "tools/verify_legacy_zip.gd")
+
+    # These optional art files are present only in the official distribution.
+    with zipfile.ZipFile(BASE / "official_downloads/MahouEscape-0.05fix-Android.apk") as z:
+        for key in z.namelist():
+            if not key.startswith("assets/mods/k9/art/") or not key.endswith(".png.import"):
+                continue
+            data = z.read(key)
+            dest = GAME / key[7:]
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            for name in re.findall('^path.*?="res://(.*?ctex)"', data.decode(), re.M):
+                if "assets/" + name in z.namelist():
+                    (GAME / name).write_bytes(z.read("assets/" + name))
+    ui_probes.prepare(GAME / "tools")
+    subprocess.run([sys.executable, "-X", "utf8", "-B", REPO / "selftest/prepare_samples.py",
+                    BASE / "accept_fixtures", ST / "samples"], check=True)
+
+
+def verify(name):
+    args = ["--script", f"res://tools/verify_{name}.gd"]
+    if name.endswith("_005"):
+        args.extend(["--fixed-fps", "60"])
+    execute(name, GAME, args)
+
+
+def workshop():
+    script = GAME / "factory/cosmetic_restraints.gd"
+    production = (REPO / "new_mod/factory/cosmetic_restraints.gd").read_bytes()
+    shutil.copyfile(REPO / "selftest/workshop.gd", GAME / "tools/verify_workshop.gd")
+    try:
+        script.write_bytes(production + b"\n" + (REPO / "selftest/tests.gd").read_bytes())
+        text = execute("workshop", GAME, ["--script", "res://tools/verify_workshop.gd","--quit-after","1800"])
+        summary = re.search(r"SUMMARY pass=(\d+) fail=0\b",text)
+        if not summary or int(summary[1]) < 345:
+            raise RuntimeError("Incomplete workshop test")
+    finally:
+        script.write_bytes(production)
+
+
+def main():
+    OUT.mkdir(exist_ok=True)
+    ST.mkdir(exist_ok=True)
+    prepare()
+    tests = sys.argv[1:] or ["suite", "legacy_zip", "official", "workshop"]
+    for name in tests:
+        if name == "suite":
+            with ThreadPoolExecutor(3) as pool:
+                list(pool.map(verify, SUITE))
+        elif name in ("legacy_zip", "official"):
+            args = ["--script", "res://tools/verify_legacy_zip.gd", "--", ST / "samples",
+                    OUT / "converted_005.zip", name]
+            text = execute(name, CLEAN if name == "official" else GAME, args)
+            if "FAIL=0" not in text:
+                raise RuntimeError("Incomplete legacy test")
+        elif name == "workshop":
+            workshop()
+        else:
+            verify(name)
+
+
+if __name__ == "__main__":
+    main()
