@@ -516,21 +516,6 @@ func _run_progress():
 		return pr
 	return null
 
-func _live_profiles() -> Array:
-	# 先收录关卡内那份（结算源），再收录档案页的 profile（若在场，也一并改，避免旧值覆盖）。
-	var out := []
-	var run_pr = _run_progress()
-	if run_pr != null:
-		out.append(run_pr)
-	if api != null and api.active:
-		for m in api.find_all("factory/archive_menu.gd"):
-			if m != null and is_instance_valid(m):
-				var pr = m.get("profile")
-				if pr != null and is_instance_valid(pr) and (pr.get("archive") is Dictionary):
-					if not out.has(pr):
-						out.append(pr)
-	return out
-
 func _profile_slot(pr) -> int:
 	var id = pr.get("slot")
 	return int(id) if id is int else int(bool(pr.get("preset")))
@@ -539,122 +524,48 @@ func _live_slot() -> int:
 	var pr = _run_progress()
 	return _profile_slot(pr) if pr != null else Progress.active_slot
 
+const Slots := preload("res://factory/save_slots.gd")
+
 func _coins_cfg_path(slot: int = 0) -> String:
-	# 用游戏自己的路径解析：个人档 g2_escape_progress.cfg / 预设档 *_preset.cfg；
-	# Windows 正式版的存档目录（exe 同级 Saves 或 user://）也由 Progress.profile_prefix 选好。
+	var game: Progress.Session = Progress.Session.for_origin(slot)
+	if game: return Slots.path(game.number) if game.number else ""
 	return Progress.profile_path(Progress.storage_path, slot)
 
 func _live_get_coins() -> int:
-	for pr in _live_profiles():
-		var ar = pr.get("archive")
-		if ar is Dictionary and (ar as Dictionary).has("coins"):
-			var v = (ar as Dictionary)["coins"]
-			if v is int or v is float:
-				return int(v)
-	return -1
+	var pr = _run_progress()
+	return pr.archive.coins if pr else -1
 
-func _live_set_coins(value: int) -> int:
-	var n := 0
-	for pr in _live_profiles():
-		var ar = pr.get("archive")
-		if ar is Dictionary:
-			(ar as Dictionary)["coins"] = value
-			pr.set("archive", ar)
-			n += 1
-	return n
-
-func _cfg_archive(cfg: ConfigFile, create: bool):
-	if cfg.has_section_key("escape", "archive"):
-		var ar = cfg.get_value("escape", "archive")
-		if ar is Dictionary:
-			return ar
-	if not create:
-		return null
-	# 0.4 存档旧格式可能还没有 [escape] archive；按游戏 Pool.initial() 补一份完整结构
-	var pool = load("res://player/star_pool.gd")
-	var fresh: Dictionary = {}
-	if pool != null and pool.has_method("initial"):
-		var got = pool.call("initial")
-		if got is Dictionary:
-			fresh = (got as Dictionary).duplicate(true)
-	if fresh.is_empty():
-		fresh = {"version": 1, "revision": 0, "coins": 0, "stock": {}, "shards": [0, 0, 0],
-			"vouchers": 0, "four": 0, "five": 0, "tape_due": false, "choice_due": false,
-			"radiance": 1, "draws": 0, "history": []}
-	return fresh
-
-func _read_cfg_coins(path := "") -> int:
-	var p := path if path != "" else _coins_cfg_path(_live_slot())
+func _read_cfg_coins(path: String) -> int:
+	var game: Progress.Session = Progress.Session.for_origin(_live_slot())
+	if game:
+		if not game.number or path != Slots.path(game.number): return -1
+		var record := Slots.read(game.number)
+		return record.get("data",{}).get("profile",{}).get("progress",{}).get("escape",{}).get("archive",{}).get("coins",-1)
 	var cfg := ConfigFile.new()
-	if cfg.load(p) != OK:
-		return -1
-	if not cfg.has_section_key("escape", "archive"):
-		# 游戏读档时 archive 缺失会退回 Pool.initial()，默认魔法币 0
-		return 0
-	var ar = _cfg_archive(cfg, false)
-	if ar is Dictionary and (ar as Dictionary).has("coins"):
-		var v = (ar as Dictionary)["coins"]
-		if v is int or v is float:
-			return int(v)
-	return -1
-
-func _write_cfg_coins(value: int, path := "") -> bool:
-	var p := path if path != "" else _coins_cfg_path(_live_slot())
-	var cfg := ConfigFile.new()
-	if cfg.load(p) != OK:
-		return false
-	var ar = _cfg_archive(cfg, true)
-	if not (ar is Dictionary):
-		return false
-	var next: Dictionary = (ar as Dictionary).duplicate(true)
-	next["coins"] = value
-	cfg.set_value("escape", "archive", next)
-	if cfg.save(p) != OK:
-		return false
-	return _read_cfg_coins(p) == value
+	if cfg.load(path) != OK: return -1
+	return cfg.get_value("escape","archive",{}).get("coins",-1)
 
 func _coins_change(step: int, clear: bool) -> void:
-	# 单次动作：+step（每次点击 100）或清空为 0。
-	# 关卡内存档（player.build.progress）与对应档位的存档文件一起改，coins 与 revision 都保持原样：
-	# 游戏的 _persist 用 revision 做并发校验、写盘时以内存 archive 为准，所以内存必须一起改。
-	var did := []
-	var live_new := {}          # slot -> 改后的值
-	for pr in _live_profiles():
-		var ar = pr.get("archive")
-		if not (ar is Dictionary) or not (ar as Dictionary).has("coins"):
-			continue
-		var old := int((ar as Dictionary)["coins"])
-		var new_v: int = 0 if clear else old + step
-		if new_v != old:
-			(ar as Dictionary)["coins"] = new_v
-			pr.set("archive", ar)
-			did.append("内存 %d→%d" % [old, new_v])
-		live_new[_profile_slot(pr)] = new_v
-	var had_live := not live_new.is_empty()
-	if live_new.is_empty():
-		live_new[Progress.active_slot] = null   # 没有内存档时只处理当前档
-	var seen_file := false
-	for slot in live_new.keys():
-		var path: String = _coins_cfg_path(int(slot))
-		var cur: int = _read_cfg_coins(path)
-		if cur < 0:
-			continue
-		seen_file = true
-		var want: int
-		if live_new[slot] != null:
-			want = int(live_new[slot])      # 与内存一致
-		else:
-			want = 0 if clear else cur + step
-		if want != cur and _write_cfg_coins(want, path):
-			coins_writes += 1
-			did.append("存档 %d→%d" % [cur, want])
-	var head := ("清空抽奖币" if clear else "抽奖币 +%d" % step)
-	if not had_live and not seen_file:
-		msg = head + "：没有找到可修改的存档（进入档案页 / 开局后再试）"
-	elif did.is_empty():
-		msg = head + ("：已经是 0" if clear else "：未写入（存档可能不可写）")
+	var pr: Progress = _run_progress()
+	if not pr: return
+	var game: Progress.Session = Progress.Session.for_origin(pr.slot)
+	var before: int = pr.archive.coins
+	var amount := 0 if clear else before + step
+	var old := pr.archive
+	var files := game.files if game else {}
+	var ok := pr.workshop_coins(amount)
+	if ok and game and game.number:
+		ok = Slots.store_workshop_coins(game, old)
+		if not ok:
+			game.files = files
+			pr.archive = old
+			pr._ledger.remember(before)
+	if ok:
+		if not game or game.number: coins_writes += 1
+		msg = "抽奖币 %d → %d · %s" % [before,amount,Progress.active_name()]
+		if game and not game.number: msg += "（随首次存档保存）"
 	else:
-		msg = head + "：" + "；".join(did)
+		msg = "存档已变化或不可写，请先保存后再试"
 	util.log("[修改器] " + msg)
 	_refresh()
 
@@ -920,7 +831,7 @@ func _set_durability(body, low: bool) -> void:
 		if low:
 			var floor_value := K9Plus.FLOOR if K9Plus.is_plus(item) else 0.01
 			item.durability = minf(floor_value, item.max_durability)
-			if item.has_slip_track:
+			if item.trait_of("slip_track"):
 				item.slip_durability = minf(floor_value, item.slip_max_durability)
 		else:
 			item.durability = item.max_durability
