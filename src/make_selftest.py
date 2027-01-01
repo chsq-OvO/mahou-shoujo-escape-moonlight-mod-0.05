@@ -101,12 +101,19 @@ def workshop():
     finally:
         script.write_bytes(production)
 
+def extras_zip():
+    shutil.copyfile(REPO / "selftest/extras_zip.gd", GAME / "tools/verify_extras_zip.gd")
+    text = execute("extras_zip", GAME, ["--script", "res://tools/verify_extras_zip.gd", "--quit-after", "1800"])
+    summary = re.search(r"EXTRAS ZIP checks=(\d+) FAIL=(\d+)", text)
+    if not summary or summary[2] != "0" or int(summary[1]) < 28:
+        raise RuntimeError("Incomplete extras zip test")
+
 
 def main():
     OUT.mkdir(exist_ok=True)
     ST.mkdir(exist_ok=True)
     prepare()
-    tests = sys.argv[1:] or ["suite", "legacy_zip", "official", "workshop", "home_pause"]
+    tests = sys.argv[1:] or ["suite", "legacy_zip", "official", "workshop", "home_pause", "extras_zip"]
     for name in tests:
         if name == "suite":
             with ThreadPoolExecutor(3) as pool:
@@ -125,6 +132,8 @@ def main():
             summary = re.search(r"\[HOMEPAUSE\] checks=(\d+) errors=(\d+)", text)
             if not summary or summary[2] != "0" or int(summary[1]) < 8:
                 raise RuntimeError("Incomplete home pause test")
+        elif name == "extras_zip":
+            extras_zip()
         else:
             verify(name)
 

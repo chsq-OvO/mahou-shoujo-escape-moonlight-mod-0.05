@@ -607,7 +607,7 @@ func _run_selftest() -> void:
 			upper_ok = false
 	_check(upper_ok, "upper options show grade/colour/combination in their labels")
 	_check(rows["mouth"]["spec"]["options"].size() == 13, "mouth keeps 10 legacy options and adds 3 harness variants")
-	_check(rows["chest"]["spec"]["options"].size() == 6, "chest keeps material/colour-specific 6 options")
+	_check(rows["chest"]["spec"]["options"].size() == 4 and bool(rows["chest"]["spec"]["options"][3].get("follow_upper", false)) and String(rows["chest"]["spec"]["options"][3]["name"]) == "胸绳（随上身绳缚）", "chest keeps 3 leather belt grades plus one chest rope that follows the upper rope")
 	_check(rows["armbinder"]["spec"]["options"].size() == 5, "armbinder keeps our 5 options")
 	_check(rows["eggs"]["spec"]["options"].size() == 2, "egg row keeps both placement choices")
 	_check(rows["beads"]["spec"]["options"].size() == 4, "bead row keeps 4 choices (3 sizes + anal hook)")
@@ -649,8 +649,8 @@ func _run_selftest() -> void:
 	_select_tab("trainer")
 
 	# search filters rows by name and restores
-	_search_edit.text = "上身"
-	_on_search_changed("上身")
+	_search_edit.text = "箱式"
+	_on_search_changed("箱式")
 	_check(_search_label.text.find("1 / 32") >= 0, "search finds the single integrated upper-rope row")
 	_search_edit.text = ""
 	_on_search_changed("")
@@ -764,10 +764,58 @@ func _run_selftest() -> void:
 		_pick_wear("chest", i)
 		var co: Dictionary = chest_opts[i]
 		var ci = cosmetic.binding_at(cosmetic.chest_belt_slot())
-		if ci == null or int(ci.kind) != int(co["kind"]) or bool(ci.advanced) != bool(co.get("advanced", false)) or bool(ci.navy) != bool(co.get("navy", false)):
+		var want_advanced := bool(co.get("advanced", false))
+		var want_navy := bool(co.get("navy", false))
+		if i >= 3:
+			# Chest rope has no grade of its own: upper option 0 is grade 2.
+			want_advanced = false
+			want_navy = false
+		if ci == null or int(ci.kind) != int(co["kind"]) or bool(ci.advanced) != want_advanced or bool(ci.navy) != want_navy:
 			chest_ok = false
 			_st("  chest option mismatch i=%d sig=%s" % [i, _sig(cosmetic)])
-	_check(chest_ok, "all 6 chest options (leather/rope × normal/advanced/navy) wear correctly")
+	_check(chest_ok, "all 4 chest options (3 leather belt grades + chest rope) wear correctly")
+	# ---- chest rope follows the worn upper rope ------------------------------
+	var chest_follow_ok := true
+	for upper_i in [0, 1, 2, 7, 13, 17]:
+		_clear_body(cosmetic)
+		_pick_wear("upper", upper_i)
+		_pick_wear("chest", 3)
+		var up_grade := int(cosmetic.upper_rope.grade)
+		var chest_item = cosmetic.binding_at(cosmetic.chest_belt_slot())
+		var chest_mismatch: bool = chest_item == null or not chest_item.is_chest_rope or int(chest_item.kind) != int(Binding.Kind.ROPE)
+		if not chest_mismatch:
+			chest_mismatch = int(chest_item.level) != up_grade or bool(chest_item.advanced) != (up_grade >= 3) or bool(chest_item.navy) != (up_grade >= 4)
+		if not chest_mismatch:
+			chest_mismatch = _worn_option_index("chest", rows["chest"]["spec"], cosmetic) != 3
+		if chest_mismatch:
+			chest_follow_ok = false
+			_st("  chest follow mismatch upper=%d grade=%d chest=%s" % [upper_i, up_grade, _sig(cosmetic)])
+	_check(chest_follow_ok, "chest rope copies the worn upper rope grade/colour (2/3/4) and maps to its single option")
+	_clear_body(cosmetic)
+	_pick_wear("upper", 0)
+	_pick_wear("chest", 3)
+	_pick_wear("upper", 2)
+	var synced_chest = cosmetic.binding_at(cosmetic.chest_belt_slot())
+	_check(synced_chest != null and synced_chest.is_chest_rope and int(synced_chest.level) == 4 and synced_chest.navy, "raising the upper rope grade updates an already-worn chest rope (4 navy)")
+	_pick_wear("upper", 1)
+	synced_chest = cosmetic.binding_at(cosmetic.chest_belt_slot())
+	_check(synced_chest != null and synced_chest.is_chest_rope and int(synced_chest.level) == 3 and synced_chest.advanced and not synced_chest.navy, "lowering the upper rope grade updates an already-worn chest rope (3 advanced)")
+	_clear_body(cosmetic)
+	_pick_wear("upper", 16)
+	_pick_wear("chest", 3)
+	var chest_saved_sig := _sig(cosmetic)
+	_save_state()
+	_clear_body(cosmetic)
+	_check(_load_state() and _sig(cosmetic) == chest_saved_sig, "cfg round-trip restores the upper rope and its follow-upper chest rope")
+	_clear_body(cosmetic)
+	var old_chest_state := {"picks": {"chest": 5, "upper": 0}, "worn": {"upper": 0, "chest": 5}, "eggs": []}
+	var old_chest_item = null
+	var old_chest_restored := _restore_snapshot(cosmetic, old_chest_state)
+	if cosmetic.upper_rope != null:
+		old_chest_item = cosmetic.binding_at(cosmetic.chest_belt_slot())
+	_check(old_chest_restored and old_chest_item != null and old_chest_item.is_chest_rope and rows["chest"]["picker"].selected == 3, "old chest-rope slot indices (4/5) migrate to the follow-upper option")
+	_clear_body(cosmetic)
+	_check(not _wear_option(rows["chest"]["spec"], chest_opts[3], cosmetic) and cosmetic.binding_at(cosmetic.chest_belt_slot()) == null, "chest rope still requires an upper rope")
 	_clear_body(cosmetic)
 	_pick_wear("eggs", 0)
 	_pick_wear("eggs", 1)

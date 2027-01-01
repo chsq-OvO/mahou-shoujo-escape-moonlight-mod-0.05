@@ -1314,29 +1314,10 @@ index 468c1b4..ab3d72d 100644
  	if spread.is_visible_in_tree() and event is InputEventKey and event.pressed and not event.echo and not event.get_modifiers_mask() and event.keycode in [KEY_F5,KEY_F9]:
  		get_viewport().set_input_as_handled()
 diff --git a/factory/portrait_panel.gd b/factory/portrait_panel.gd
-index df63f29..3fb00b1 100644
+index df63f29..d31e702 100644
 --- a/factory/portrait_panel.gd
 +++ b/factory/portrait_panel.gd
-@@ -15,6 +15,7 @@ const SuitIIArt := preload("res://factory/art/hero_latex_suit_ii.png")
- const SuitArt := preload("res://factory/art/hero_latex_suit.png")
- const SuitBack := preload("res://factory/art/hero_latex_suit_back.png")
- const BaseArt := preload("res://factory/art/hero_base.png")
-+const RopeFront := preload("res://factory/art/portrait_rope_front.png")
- const UnboundArt := preload("res://factory/art/hero_unbound.png")
- const MarkLayers := preload("res://factory/art/portrait_mark.tres")
- const Layers := preload("res://factory/art/portrait_layers.tres")
-@@ -105,6 +106,10 @@ var expression_tier := 0
- var framed := true
- const EggAtlas := preload("res://factory/art/portrait_eggs.png")
- static var egg_frames := {}
-+# Display-only chest plates composed at runtime, keyed by the source artwork.
-+static var chest_rope_fronts: Dictionary = {}
-+static var chest_belt_overlays: Dictionary = {}
-+static var chest_belt_base: Image
- var egg_material := ShaderMaterial.new()
- var insert_layer := StandingLayer.new()
- var insert_material := ShaderMaterial.new()
-@@ -265,7 +270,15 @@ func active_back_slot(body: Body) -> StringName:
+@@ -265,7 +265,15 @@ func active_back_slot(body: Body) -> StringName:
  	return &"" if showing_home_outfit() else back_slot(body, upper_rope)
  
  static func _uses_unbound_art(body: Body) -> bool:
@@ -1353,144 +1334,6 @@ index df63f29..3fb00b1 100644
  
  static func back_slot(body: Body, rope: UpperRope = null) -> StringName:
  	if body.sealed_suit: return &""
-@@ -474,12 +487,13 @@ func show_equipment(body: Body, rope: UpperRope = null) -> void:
- 	# The complete pose stays until the last piece comes off. The optional
- 	# chest plate follows its binding even when only one front anchor is lost.
- 	var chest_item := body.binding_at(body.chest_belt_slot())
--	if not suited and not rope and body.upper_rope:
-+	var live_upper := not suited and rope == null and body.upper_rope != null
-+	if live_upper:
- 		var worn_set := body.upper_rope
--		var chest_rope := chest_item != null and chest_item.is_chest_rope
- 		# Each rear plate has only a two-hand patch. Never redraw a freed hand.
- 		var taped := body.is_worn(Body.Binding.TAPE_OUTER) or Body.Binding.TAPE_HANDS.all(body.is_worn)
--		upper_rope = UpperRope.new(worn_set.front, worn_set.back, worn_set.grade, taped, chest_rope, false)
-+		var has_wrap := chest_item != null and chest_item.is_chest_rope
-+		upper_rope = UpperRope.new(worn_set.front, worn_set.back, worn_set.grade, taped, has_wrap, false)
- 		upper_rope.from_equipment = true
- 	suit_actor = body.get_parent() if has_suit or upper_rope else null
- 	if not suit_actor:
-@@ -634,9 +648,15 @@ func show_equipment(body: Body, rope: UpperRope = null) -> void:
- 	arms.texture = _belt_frame(Layers, &"arms", grade - 1, arm_belt) if grade > 0 else null
- 	chest.texture = _belt_frame(ChestLayers, &"chest", int(full), chest_item) if chest_item and chest_item.kind == Body.Binding.Kind.BELT else null
- 	if upper_rope:
--		arms.texture = upper_rope.front_frame()
--		chest.texture = null
- 		full = false
-+		# Previews use their own toggle. The original frame also covers decoding failures.
-+		var combined: Texture2D
-+		chest.texture = null
-+		if live_upper and upper_rope.chest:
-+			combined = _chest_rope_front(upper_rope.front, upper_rope.back, upper_rope.grade, chest_item.level)
-+		elif live_upper and chest_item and chest_item.kind == Body.Binding.Kind.BELT:
-+			chest.texture = _chest_belt_overlay(_belt_frame(ChestLayers, &"chest", 0, chest_item))
-+		arms.texture = combined if combined != null else upper_rope.front_frame()
- 	# The front plate owns its chest wrap. Previewing it must not change the worn motor.
- 	var show_rings := standard_front and body.nipple_rings and (not upper_rope or not upper_rope.chest)
- 	ring_motor = body.motor if show_rings else null
-@@ -838,6 +858,102 @@ func _belt_frame(sheet: SpriteFrames, animation: StringName, frame: int, binding
- 		return NavyLayers.get_frame_texture(animation, frame)
- 	return sheet.get_frame_texture(animation + "_black" if binding and binding.advanced else animation, frame)
- 
-+static func _rgba_image(texture: Texture2D) -> Image:
-+	if texture == null: return null
-+	var image := texture.get_image()
-+	if image == null or image.is_empty(): return null
-+	if image.is_compressed() and image.decompress() != OK: return null
-+	if image.get_format() != Image.FORMAT_RGBA8:
-+		image.convert(Image.FORMAT_RGBA8)
-+	return image
-+
-+# Composite before filtering so the wrap samples the upper plate at its edges.
-+static func _chest_rope_front(front: int, back: int, upper_grade: int, chest_grade: int) -> Texture2D:
-+	var straight := int(back == Body.Upper.Back.STRAIGHT)
-+	var upper_col := front * 3 + clampi(upper_grade, 2, 4) - 2
-+	var chest_col := front * 3 + clampi(chest_grade, 2, 4) - 2
-+	var key := Vector3i(upper_col, chest_col, straight)
-+	if chest_rope_fronts.has(key): return chest_rope_fronts[key]
-+	var atlas := _rgba_image(RopeFront)
-+	if atlas == null: return null
-+	var row := 8 + straight * 544
-+	var combined := atlas.get_region(Rect2i(upper_col * 662, row, 662, 528))
-+	var plain := atlas.get_region(Rect2i(chest_col * 662, row, 662, 528))
-+	var wrapped := atlas.get_region(Rect2i(chest_col * 662, row + 2 * 544, 662, 528))
-+	if combined == null or plain == null or wrapped == null: return null
-+	for y in 528:
-+		for x in 662:
-+			var a := plain.get_pixel(x, y)
-+			var b := wrapped.get_pixel(x, y)
-+			# Compare within the chest grade, ignoring export drift below 4/255.
-+			if absi(a.r8 - b.r8) >= 4 or absi(a.g8 - b.g8) >= 4 or absi(a.b8 - b.b8) >= 4 or absi(a.a8 - b.a8) >= 4:
-+				combined.set_pixel(x, y, b)
-+	combined.generate_mipmaps()
-+	var plate := AtlasTexture.new()
-+	plate.atlas = ImageTexture.create_from_image(combined)
-+	plate.region = Rect2(0, 0, 662, 528)
-+	plate.margin = Rect2(Vector2(0, 408), StandingLayer.CANVAS - Vector2(662, 528))
-+	chest_rope_fronts[key] = plate
-+	return plate
-+
-+# The chest-belt frames are baked relative to a reference portrait that also
-+# carries arm-belt shading. Take the pixels that differ from the clean base
-+# portrait, but only inside the horizontal belt band, so the broad skin fringe
-+# above/below is dropped while the complete leather band and buckle survive.
-+# All leather colours share one silhouette (identical alpha), so the mask is
-+# derived from the red "chest" reference and applied to black/navy frames too.
-+static func _chest_belt_overlay(frame: Texture2D) -> Texture2D:
-+	if not (frame is AtlasTexture): return frame
-+	var atlas_frame := frame as AtlasTexture
-+	var key := "%s:%s" % [atlas_frame.atlas.resource_path, str(atlas_frame.region)]
-+	if chest_belt_overlays.has(key): return chest_belt_overlays[key]
-+	var source := _rgba_image(atlas_frame.atlas)
-+	if chest_belt_base == null: chest_belt_base = _rgba_image(BaseArt)
-+	if source == null or chest_belt_base == null: return frame
-+	var region := Rect2i(atlas_frame.region)
-+	var patch := source.get_region(region)
-+	if patch == null: return frame
-+	var full := 1 if region.size.y > 158 else 0
-+	var reference: AtlasTexture = ChestLayers.get_frame_texture(&"chest", full)
-+	var ref_region := Rect2i(reference.region)
-+	var ref_source := _rgba_image(reference.atlas)
-+	if ref_source == null: return frame
-+	var ref_patch := ref_source.get_region(ref_region)
-+	if ref_patch == null: return frame
-+	# Rows measured on the 484x152 wide-belt frame (row 0 of the chest atlas).
-+	# The full-arms cut is taller; its belt sits in the same relative band.
-+	var row_from := 62 if full == 0 else 67
-+	var row_to := 125 if full == 0 else 135
-+	row_from = mini(row_from, region.size.y)
-+	row_to = mini(row_to, region.size.y)
-+	var origin := Vector2i(roundi(atlas_frame.margin.position.x), roundi(atlas_frame.margin.position.y))
-+	var overlay := Image.create(region.size.x, region.size.y, false, Image.FORMAT_RGBA8)
-+	for y in range(row_from, row_to):
-+		for x in region.size.x:
-+			var rp := ref_patch.get_pixel(x, y)
-+			if rp.a <= 0.0: continue
-+			var bx := origin.x + x
-+			var by := origin.y + y
-+			if bx >= 0 and by >= 0 and bx < chest_belt_base.get_width() and by < chest_belt_base.get_height():
-+				var a := chest_belt_base.get_pixel(bx, by)
-+				var delta := maxf(absf(a.r - rp.r), maxf(absf(a.g - rp.g), absf(a.b - rp.b)))
-+				if a.a > 0.0 and delta < 48.0 / 255.0: continue
-+			var c := patch.get_pixel(x, y)
-+			if c.a <= 0.0: continue
-+			overlay.set_pixel(x, y, c)
-+	# fix_alpha_edges also recolours faint pixels. Restore every nonzero alpha texel.
-+	var original := overlay.duplicate() as Image
-+	overlay.fix_alpha_edges()
-+	overlay.blit_rect_mask(original, original, Rect2i(Vector2i.ZERO, region.size), Vector2i.ZERO)
-+	overlay.generate_mipmaps()
-+	var texture := ImageTexture.create_from_image(overlay)
-+	var plate := AtlasTexture.new()
-+	plate.atlas = texture
-+	plate.region = Rect2(0, 0, region.size.x, region.size.y)
-+	plate.margin = Rect2(Vector2(origin), StandingLayer.CANVAS - Vector2(region.size))
-+	chest_belt_overlays[key] = plate
-+	return plate
-+
- func refresh_expression(body: Body) -> void:
- 	if fixed_outfit: return
- 	var actor := body.get_parent()
 diff --git a/factory/posture_controls.gd b/factory/posture_controls.gd
 index 1336e3a..12754fc 100644
 --- a/factory/posture_controls.gd
@@ -1613,12 +1456,15 @@ index 6a6d38a..fcbe5aa 100644
 +	if game.number == AUTO: game.auto_revision = game.revision
 +	return true
 diff --git a/factory/save_transfer.gd b/factory/save_transfer.gd
-index 11682d1..918ca67 100644
+index 11682d1..7a06e8b 100644
 --- a/factory/save_transfer.gd
 +++ b/factory/save_transfer.gd
-@@ -17,6 +17,12 @@ const ZIP_NAME := "save_transfer.zip"
+@@ -16,7 +16,15 @@ const ROOT := "user://save_transfer/"
+ const ZIP_NAME := "save_transfer.zip"
  const MAX_BYTES := 64 * 1024 * 1024
  const NAMES := [Profile.SAVE_PREFIX + "escape_progress.cfg", Profile.SAVE_PREFIX + "talents.cfg", Profile.SAVE_PREFIX + "talents_slots.cfg", Profile.SAVE_PREFIX + "talents_terms.cfg"]
++# Optional profile fields that only live inside a run's embedded profile snapshot.
++const EXTRAS := ["wardrobe", "bar"]
  const PRESET := [Profile.SAVE_PREFIX + "escape_progress_preset.cfg", Profile.SAVE_PREFIX + "talents_preset.cfg", Profile.SAVE_PREFIX + "talents_preset_slots.cfg", Profile.SAVE_PREFIX + "talents_preset_terms.cfg"]
 +# 0.04 exported the ordinary names even when the source was a preset.
 +const OLD_NAMES := ["g2_escape_progress.cfg", "g2_talents.cfg", "g2_talents_slots.cfg", "g2_talents_terms.cfg"]
@@ -1629,7 +1475,24 @@ index 11682d1..918ca67 100644
  enum DialogKind { NONE, DISPLAY, FILE, EMBEDDED }
  var retry_number := 0
  var alternate: Button
-@@ -533,6 +539,7 @@ func _fail(reason: String, hint: String = "") -> bool:
+@@ -46,6 +54,8 @@ var overwrite_button: Button
+ var confirm_button: Button
+ var cancel_button: Button
+ var incoming: Dictionary = {}
++var incoming_extras: Dictionary = {}
++var pending_extras: Dictionary = {}
+ var import_number: int = 0
+ var target_slot: int = -1
+ var restore_button: Button
+@@ -349,6 +359,7 @@ func _confirm_restore() -> void:
+ 		contents[NAMES[i]] = bytes
+ 	if not _valid_contents(contents): return
+ 	if not _replace_set(0, contents, WriteMode.RESTORE_PERSONAL): return
++	pending_extras.erase(0)
+ 	if current_slot == 0: current_replaced = true
+ 	var message: String = tr("已恢复个人档上一版本（%d 个文件）。备份保持不变。") % contents.size()
+ 	_status("已恢复个人档上一版本")
+@@ -533,6 +544,7 @@ func _fail(reason: String, hint: String = "") -> bool:
  		elif pending in [3, 5]: hint = "导入失败，请检查存档包和读取权限"
  		else: hint = "操作失败，请查看详细日志"
  	_status(hint, true)
@@ -1637,7 +1500,32 @@ index 11682d1..918ca67 100644
  	_log("FAIL  " + tr(reason))
  	return false
  
-@@ -716,8 +723,9 @@ func _write_export(path: String, number: int) -> bool:
+@@ -685,11 +697,24 @@ func _write_export(path: String, number: int) -> bool:
+ 		_log("  + %s  %d B" % [NAMES[i], cfg.size()])
+ 	if files.is_empty(): return _fail(label + tr(" 为空，没有可导出的文件"))
+ 	if not entries.has(NAMES[0]): return _fail("尚无养成进度，暂时无法导出")
++	var extras: Dictionary = {}
++	if snapshot:
++		# wardrobe (current look) and bar (skill bar order) exist only in the run's
++		# embedded profile snapshot; the four legacy cfg files do not carry them.
++		for key in EXTRAS:
++			if not snapshot.has(key) or not snapshot[key] is Dictionary: continue
++			var extra_cfg := ConfigFile.new()
++			Profile.Session.unpack(extra_cfg, snapshot[key])
++			var extra_text := extra_cfg.encode_to_text()
++			var extra_bytes := extra_text.to_utf8_buffer()
++			extras[key] = {"size": extra_bytes.size(), "sha256": _sha(extra_bytes), "config": extra_text}
++			_log("  + profile.%s  %d B" % [key, extra_bytes.size()])
+ 	var manifest: Dictionary = {
+ 		"format": 1, "game": Profile.SAVE_GAME, "source_slot": id, "source_slot_name": slot_name(id),
+ 		"exported_at": Time.get_datetime_string_from_system(), "godot": Engine.get_version_info()["string"],
+ 		"os": OS.get_name(), "files": files,
+ 	}
++	if not extras.is_empty(): manifest["profile_extras"] = extras
+ 	entries["manifest.json"] = JSON.stringify(manifest).to_utf8_buffer()
+ 	var temp := ROOT + "export_tmp.zip"
+ 	if not _pack(temp, entries):
+@@ -716,8 +741,9 @@ func _write_export(path: String, number: int) -> bool:
  
  func _import_zip(path: String, number: int) -> bool:
  	if _has_dialog(): return false
@@ -1648,7 +1536,14 @@ index 11682d1..918ca67 100644
  	return ok
  
  func _read_import(path: String, number: int) -> bool:
-@@ -759,6 +767,10 @@ func _read_import(path: String, number: int) -> bool:
+@@ -753,12 +779,23 @@ func _read_import(path: String, number: int) -> bool:
+ 	reader.close()
+ 	if parsed.is_empty(): return false
+ 	incoming = parsed["contents"]
++	incoming_extras = parsed.get("extras", {})
+ 	import_number = number
+ 	var detail := PackedStringArray()
+ 	for key in incoming:
  		detail.append("%s  %d B" % [key, incoming[key].size()])
  	package_label.text = tr("包信息    %s    %s    共 %d 个文件\n%s") % [
  		tr(parsed["source"]), tr(parsed["time"]), incoming.size(), "    ".join(detail)]
@@ -1656,10 +1551,16 @@ index 11682d1..918ca67 100644
 +		package_label.text += "\n0.04 → 0.05　等级 %d → %d　魔法币 %d → %d　保留物品 %d 件、技能 %d 项" % [
 +			conversion.before, conversion.level, conversion.balance, conversion.coins, conversion.items, conversion.skills]
 +		package_label.text += "\n天赋、勋章、历史和保底重置。旧局内存档不转换。"
++	if not incoming_extras.is_empty():
++		var extra_labels := PackedStringArray()
++		if incoming_extras.has("wardrobe"): extra_labels.append("外观选择")
++		if incoming_extras.has("bar"): extra_labels.append("技能栏顺序")
++		package_label.text += "\n另含：" + "、".join(extra_labels) + "（写入新生成的开局读档）"
++		_log("  附带 profile_extras：" + "、".join(extra_labels))
  	compat_label.text = _compat_text(import_report)
  	compat_box.visible = not compat_label.text.is_empty()
  	compat_label.visible = compat_box.visible
-@@ -799,7 +811,7 @@ func _safe_member(name: String) -> bool:
+@@ -799,7 +836,7 @@ func _safe_member(name: String) -> bool:
  func _save_member(name: String) -> bool:
  	if name.ends_with("/") or name.begins_with("__MACOSX/"): return false
  	var leaf: String = name.get_file()
@@ -1668,7 +1569,7 @@ index 11682d1..918ca67 100644
  
  func _member_sizes(data: PackedByteArray) -> Dictionary:
  	var end: int = data.size() - 22
-@@ -812,6 +824,7 @@ func _member_sizes(data: PackedByteArray) -> Dictionary:
+@@ -812,6 +849,7 @@ func _member_sizes(data: PackedByteArray) -> Dictionary:
  	var start: int = data.decode_u32(end + 16)
  	if count > 256 or count != data.decode_u16(end + 8) or start + data.decode_u32(end + 12) != end: return {}
  	var sizes: Dictionary = {}
@@ -1676,7 +1577,7 @@ index 11682d1..918ca67 100644
  	var pos: int = start
  	for i in count:
  		if pos + 46 > end or data.decode_u32(pos) != 0x02014b50: return {}
-@@ -822,7 +835,9 @@ func _member_sizes(data: PackedByteArray) -> Dictionary:
+@@ -822,7 +860,9 @@ func _member_sizes(data: PackedByteArray) -> Dictionary:
  		var member: String = encoded.get_string_from_utf8()
  		if member.to_utf8_buffer() != encoded or not _safe_member(member) or sizes.has(member): return {}
  		var length: int = data.decode_u32(pos + 24)
@@ -1687,7 +1588,7 @@ index 11682d1..918ca67 100644
  		var local: int = data.decode_u32(pos + 42)
  		if local + 30 > start or data.decode_u32(local) != 0x04034b50: return {}
  		var flags: int = data.decode_u16(pos + 8)
-@@ -831,14 +846,17 @@ func _member_sizes(data: PackedByteArray) -> Dictionary:
+@@ -831,14 +871,17 @@ func _member_sizes(data: PackedByteArray) -> Dictionary:
  		var offset: int = local + 30 + name_size + data.decode_u16(local + 28)
  		if offset + data.decode_u32(pos + 20) > start: return {}
  		if data.slice(local + 30, local + 30 + name_size) != encoded: return {}
@@ -1707,7 +1608,7 @@ index 11682d1..918ca67 100644
  	var id = meta.get("source_slot")
  	if not (id is int or id is float) or id < 0 or id > MAX_SLOT or int(id) != id: return false
  	if meta.get("source_slot_name") != slot_name(int(id)): return false
-@@ -885,18 +903,19 @@ func _validate(reader: ZIPReader, sizes: Dictionary) -> Dictionary:
+@@ -885,18 +928,19 @@ func _validate(reader: ZIPReader, sizes: Dictionary) -> Dictionary:
  		else:
  			var role: int = NAMES.find(leaf)
  			if role < 0: role = PRESET.find(leaf)
@@ -1729,7 +1630,7 @@ index 11682d1..918ca67 100644
  	for leaf in members:
  		var member: String = members[leaf]
  		var bytes: PackedByteArray = reader.read_file(member, true)
-@@ -913,22 +932,58 @@ func _validate(reader: ZIPReader, sizes: Dictionary) -> Dictionary:
+@@ -913,31 +957,145 @@ func _validate(reader: ZIPReader, sizes: Dictionary) -> Dictionary:
  			raw[leaf] = bytes
  	for role in roles:
  		var leaf: String = roles[role]
@@ -1742,6 +1643,14 @@ index 11682d1..918ca67 100644
 -	if not _valid_contents(contents): return {}
 +	var old: bool = meta.game == "0.04"
 +	var preset: bool = roles[0] in OLD_PRESET
++	var extras: Dictionary = {}
++	if meta.has("profile_extras"):
++		if old:
++			_fail("0.04 存档包不能包含 profile_extras")
++			return {}
++		var parsed_extras = _valid_extras(meta["profile_extras"])
++		if parsed_extras == null: return {}
++		extras = parsed_extras
 +	for leaf in raw:
 +		if old:
 +			if (preset and (meta.source_slot != 1 or leaf not in OLD_PRESET)) or (not preset and leaf not in OLD_NAMES):
@@ -1768,9 +1677,11 @@ index 11682d1..918ca67 100644
 -	return {"contents": contents, "source": source,
 -		"time": meta.get("exported_at", "无导出时间")}
 +	var source: String = meta.source_slot_name if old or meta.source_slot != 1 else "养成进度"
-+	return {"contents": contents, "source": source, "time": meta.exported_at}
++	return {"contents": contents, "extras": extras, "source": source, "time": meta.exported_at}
  
 -func _valid_contents(contents: Dictionary) -> bool:
+-	if not contents.has(NAMES[0]): return _fail("缺少养成进度文件")
+-	# ConfigFile may decode object/resource constructors. These profiles only store data.
 +# Only run after checking every member, including the optional configs that will
 +# be reset. Keep data in memory until the ordinary placement transaction runs.
 +func _convert_previous(contents: Dictionary) -> Dictionary:
@@ -1792,11 +1703,95 @@ index 11682d1..918ca67 100644
 +	conversion = report
 +	return result
 +
-+func _valid_contents(contents: Dictionary, converting := false) -> bool:
- 	if not contents.has(NAMES[0]): return _fail("缺少养成进度文件")
- 	# ConfigFile may decode object/resource constructors. These profiles only store data.
++# ConfigFile may decode object/resource constructors. These profiles only store data.
++func _config_text_problem(text: String, bytes: PackedByteArray) -> bool:
++	if text.to_utf8_buffer() != bytes: return true
  	var unsafe_value := RegEx.new()
-@@ -952,7 +1007,7 @@ func _valid_contents(contents: Dictionary) -> bool:
+-	if unsafe_value.compile("\\b(Object|Resource|SubResource|ExtResource)\\s*\\(") != OK:
+-		_fail("配置检查初始化失败")
+-		return false
++	if unsafe_value.compile("\\b(Object|Resource|SubResource|ExtResource)\\s*\\(") != OK: return true
++	return unsafe_value.search(text) != null
++
++# Optional manifest["profile_extras"]: {"wardrobe": {size, sha256, config}, "bar": {...}}.
++# Returns the packed ConfigFile sections, or null after reporting a problem.
++func _valid_extras(value) -> Variant:
++	if not (value is Dictionary):
++		_fail("profile_extras 必须是对象")
++		return null
++	var result: Dictionary = {}
++	for key in value:
++		if key not in EXTRAS:
++			_fail(tr("未知的 profile_extras 字段 ") + str(key))
++			return null
++		var row = value[key]
++		if not (row is Dictionary):
++			_fail("profile_extras 条目无效 " + str(key))
++			return null
++		var config_text = row.get("config")
++		var size_value = row.get("size")
++		var digest = row.get("sha256")
++		if not (config_text is String) or not (size_value is int or size_value is float) or int(size_value) != size_value or not (digest is String):
++			_fail("profile_extras 条目缺少 size/sha256/config " + str(key))
++			return null
++		var bytes: PackedByteArray = (config_text as String).to_utf8_buffer()
++		if bytes.size() != int(size_value) or bytes.size() > MAX_BYTES or _sha(bytes) != digest:
++			_fail("profile_extras 大小或 SHA-256 不符 " + str(key))
++			return null
++		var text: String = bytes.get_string_from_utf8()
++		if _config_text_problem(text, bytes):
++			_fail(tr("配置含有不支持的编码或对象 ") + str(key))
++			return null
++		var cfg := ConfigFile.new()
++		if cfg.parse(text) != OK:
++			_fail(tr("配置无法读取 ") + str(key))
++			return null
++		var sections: Dictionary = Profile.Session.pack(cfg)
++		if not _valid_extra_sections(String(key), sections): return null
++		result[String(key)] = sections
++	return result
++
++# Same shape rules Profiles.valid() applies, limited to one optional key.
++func _valid_extra_sections(key: String, sections: Dictionary) -> bool:
++	for section in sections:
++		if not (section is String) or not (sections[section] is Dictionary):
++			_fail("附带配置结构无效 " + key)
++			return false
++		for field in sections[section]:
++			if not (field is String) or field.is_empty():
++				_fail("附带配置字段无效 " + key)
++				return false
++	if key == "wardrobe":
++		var outfit = sections.get("portrait")
++		if not (outfit is Dictionary) or not (outfit.get("home_casual") is bool) or outfit.get("pearl") not in [false,true,"skin"]:
++			_fail("外观配置字段无效")
++			return false
++		if not (outfit.get("suit_black", false) is bool):
++			_fail("外观配置字段无效")
++			return false
++		for field in ["iron_skin","home_skin","health_skin"]:
++			if not (outfit.get(field,&"") is StringName):
++				_fail("外观配置字段无效")
++				return false
++	elif key == "bar":
++		for section in sections:
++			for field in sections[section]:
++				var order = sections[section][field]
++				if not (order is PackedStringArray) or order.size() > 256:
++					_fail("技能栏顺序字段无效")
++					return false
++	return true
++
++func _valid_contents(contents: Dictionary, converting := false) -> bool:
++	if not contents.has(NAMES[0]): return _fail("缺少养成进度文件")
+ 	for key in contents:
+-		var text: String = contents[key].get_string_from_utf8()
+-		if text.to_utf8_buffer() != contents[key] or unsafe_value.search(text) != null:
++		if _config_text_problem(contents[key].get_string_from_utf8(), contents[key]):
+ 			_fail(tr("配置含有不支持的编码或对象 ") + key)
+ 			return false
+ 	for key in contents:
+@@ -952,7 +1110,7 @@ func _valid_contents(contents: Dictionary) -> bool:
  	if not problem.is_empty():
  		_fail(tr("此存档在当前版本中无法读取：") + tr(problem))
  		return false
@@ -1805,15 +1800,17 @@ index 11682d1..918ca67 100644
  	return true
  
  func _compat_text(report: Dictionary) -> String:
-@@ -991,6 +1046,7 @@ func _reset_placement() -> void:
+@@ -990,7 +1148,9 @@ func _reset_placement() -> void:
+ 	result_box.hide()
  	result_label.text = ""
  	incoming = {}
++	incoming_extras = {}
  	import_report = {}
 +	conversion = {}
  	compat_label.text = ""
  	target_slot = -1
  	restore_box.hide()
-@@ -1038,7 +1094,7 @@ func _choose_target(id: int) -> void:
+@@ -1038,7 +1198,7 @@ func _choose_target(id: int) -> void:
  	if id == 0:
  		confirm_label.text = tr("覆盖个人档？系统将保留上一版。")
  	elif _has_files(id):
@@ -1822,7 +1819,7 @@ index 11682d1..918ca67 100644
  	else:
  		confirm_label.text = tr("将覆盖") + tr(slot_name(id)) + tr("。")
  	confirm_label.text += tr("\n新档案不继承旧局内存档。存档包中缺少的配置会被移除。")
-@@ -1375,6 +1431,9 @@ func _commit_import(id: int, overwrite: bool) -> void:
+@@ -1375,7 +1535,14 @@ func _commit_import(id: int, overwrite: bool) -> void:
  	if not overwrite and next_free_slot() == -1:
  		_fail("操作槽位已满")
  		return
@@ -1830,9 +1827,14 @@ index 11682d1..918ca67 100644
 +		_fail("0.05 读档位已满，请先腾出一个手动存档位", "读档位已满，未写入")
 +		return
  	if not _replace_set(id, incoming, WriteMode.OVERWRITE if overwrite else WriteMode.NEW_SLOT): return
++	if incoming_extras.is_empty():
++		pending_extras.erase(id)
++	else:
++		pending_extras[id] = incoming_extras.duplicate(true)
  	var count: int = incoming.size()
  	var message: String
-@@ -1388,6 +1447,8 @@ func _commit_import(id: int, overwrite: bool) -> void:
+ 	if overwrite:
+@@ -1388,10 +1555,35 @@ func _commit_import(id: int, overwrite: bool) -> void:
  		if id == current_slot: current_replaced = true
  	else:
  		message = tr("已存入%s（%d 个文件）。") % [tr(slot_name(id)), count]
@@ -1841,6 +1843,33 @@ index 11682d1..918ca67 100644
  	_log("[%d] PASS %s" % [import_number, message])
  	_status((tr("已覆盖") if overwrite else tr("已放入")) + tr(slot_name(id)))
  	_show_result(id, message + tr("\n是否切换到这个档案？"))
+ 
++# wardrobe/bar parsed from imported packages, keyed by profile slot (0..4).
++# The title screen takes this once, right before it seeds the profiles into runs.
++func take_pending_extras() -> Dictionary:
++	var result: Dictionary = pending_extras
++	pending_extras = {}
++	return result
++
++# Write imported wardrobe/bar into the freshly seeded start run of that profile.
++# Returns an empty string on success, or a user-facing problem. The revision
++# check keeps a concurrently changed run from being overwritten.
++static func apply_profile_extras(number: int, origin: int, extras: Dictionary) -> String:
++	if extras.is_empty(): return ""
++	if number < 1 or number > Saves.COUNT or origin < 0 or origin > MAX_SLOT: return "附带配置无法写入新开局读档"
++	var record: Dictionary = Saves.read(number)
++	if not record.has("data") or not record.data.has("profile"): return "新开局读档不存在，无法写入附带配置"
++	var data: Dictionary = record.data.duplicate(true)
++	if int(Profile.run_slot(data)) != origin or not data.get("start", false): return "新开局读档与导入档案不符，未写入附带配置"
++	for key in EXTRAS:
++		if extras.has(key): data.profile[key] = (extras[key] as Dictionary).duplicate(true)
++	if not Saves.Profiles.valid(data): return "附带配置与开局读档不兼容，未写入"
++	if not Saves.write(number, data, record): return "附带配置写入开局读档失败"
++	return ""
++
+ func _has_dialog() -> bool:
+ 	return placement.visible or result_box.visible or delete_box.visible or restore_box.visible
+ 
 diff --git a/factory/spell_slot.gd b/factory/spell_slot.gd
 index e890eba..f329501 100644
 --- a/factory/spell_slot.gd
@@ -2226,7 +2255,7 @@ index 432cf5f..0fa9df0 100644
  		elif skill_panel and skill_panel.compare.button_pressed:
  			skill_panel.compare.set_pressed_no_signal(false)
 diff --git a/factory/title_screen.gd b/factory/title_screen.gd
-index 51476c1..de78a54 100644
+index 51476c1..4c89eda 100644
 --- a/factory/title_screen.gd
 +++ b/factory/title_screen.gd
 @@ -20,7 +20,6 @@ const Matte := preload("res://factory/title_character.gdshader")
@@ -2248,7 +2277,35 @@ index 51476c1..de78a54 100644
  	var load_button := Button.new()
  	load_button.name = "Load"
  	load_button.text = "读取存档"
-@@ -274,7 +269,7 @@ func _add_profile_switch(profile: Build.Progress) -> void:
+@@ -259,22 +254,34 @@ func _retry_conversion() -> void:
+ 
+ var profile_level: int
+ 
+-func _select_profile(id: int) -> void:
++func _select_profile(id: int, pending := {}) -> void:
+ 	var imported := {}
+ 	var problem := Slots.import_profiles(imported)
++	var extra_problem := _apply_transfer_extras(pending, imported, "")
+ 	if imported.has(id):
+ 		var record := Slots.read(imported[id])
+ 		if record.has("data") and Slots.load_run(get_tree(),record.data,imported[id],record): return
+ 	if not problem.is_empty(): get_tree().set_meta(&"load_error",problem)
++	elif not extra_problem.is_empty(): get_tree().set_meta(&"load_error",extra_problem)
+ 	if get_tree().reload_current_scene() != OK: $Menu.show()
+ 
++# After the profiles are seeded into start runs, put an imported package's
++# wardrobe/bar into the run that belongs to the same profile. Extras for
++# profiles that were not seeded (run slots full or import failed) are dropped.
++func _apply_transfer_extras(pending: Dictionary, imported: Dictionary, problem: String) -> String:
++	for origin in pending:
++		if not imported.has(int(origin)): continue
++		var extra_problem: String = TransferPanel.apply_profile_extras(int(imported[int(origin)]),int(origin),pending[origin])
++		if not extra_problem.is_empty() and problem.is_empty(): problem = extra_problem
++	return problem
++
+ func _add_profile_switch(profile: Build.Progress) -> void:
+ 	var button := Button.new()
+ 	button.name = "Profile"
  	button.position = Vector2(482,29)
  	button.size = Vector2(222,52)
  	profile_level = profile.level
@@ -2257,7 +2314,24 @@ index 51476c1..de78a54 100644
  	button.add_theme_font_override("font",$Menu/Location.get_theme_font("font"))
  	button.add_theme_font_size_override("font_size",20)
  	_style_button(button,false)
-@@ -519,7 +514,11 @@ func _fit_captions() -> void:
+@@ -362,13 +369,15 @@ func _make_navigation() -> void:
+ 				portable.open_from_manager(panel.current_replaced)
+ 			, CONNECT_ONE_SHOT)
+ 		panel.slot_changed.connect(func(id: int):
++			var pending: Dictionary = panel.take_pending_extras()
+ 			panel.queue_free()
+-			_select_profile(id)
++			_select_profile(id, pending)
+ 		)
+ 		panel.closed.connect(func():
+ 			# Refresh cached progress and opening rules after replacing the active profile.
+ 			var imported := {}
+ 			var problem := Slots.import_profiles(imported)
++			problem = _apply_transfer_extras(panel.take_pending_extras(), imported, problem)
+ 			if not problem.is_empty(): get_tree().set_meta(&"load_error",problem)
+ 			if panel.current_replaced or imported or not problem.is_empty():
+ 				if get_tree().reload_current_scene() != OK: $Menu.show()
+@@ -519,7 +528,11 @@ func _fit_captions() -> void:
  		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
  		label.size.y = 177 if label == $Menu/TitleTop else (207 if label == $Menu/TitleBottom else 36)
  	$Menu.queue_redraw()
@@ -2270,7 +2344,7 @@ index 51476c1..de78a54 100644
  	# Fit from the original row on every language change, never from the previous locale.
  	var row: Rect2 = $Menu/Actions.get_rect()
  	var load_button: Button = $Menu/Load
-@@ -607,12 +606,6 @@ func _add_compat_switch() -> void:
+@@ -607,12 +620,6 @@ func _add_compat_switch() -> void:
  	utility_controls.append(button)
  	button.visible = back_button.visible
  
@@ -2283,7 +2357,7 @@ index 51476c1..de78a54 100644
  func _open_audio(origin: Button) -> void:
  	$Menu.hide()
  	var menu := AudioMenu.new()
-@@ -695,8 +688,7 @@ func _style_button(button: Button, primary: bool) -> void:
+@@ -695,8 +702,7 @@ func _style_button(button: Button, primary: bool) -> void:
  func _layout_corners() -> void:
  	var origin: Vector2 = $Menu.position
  	var top_right := Vector2(size.x-30,30) - origin

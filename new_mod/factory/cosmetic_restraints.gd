@@ -1458,15 +1458,15 @@ func _right_catalog() -> Array:
 	var rows: Array = []
 	rows.append({"header": "躯干"})
 	rows.append(_std("suit", "全身", &"suit", _suits()))
-	# The chest row is the one place where leather and rope share a slot, so spell
-	# out both material and colour instead of the generic belt/rope names.
-	var chest_options := _opts_base()
+	# The chest row is the one place where leather and rope share a slot. Leather
+	# belts keep their own grades; the chest rope follows the worn upper rope
+	# (same grade and colour as the set that anchors it) instead of offering
+	# three independent grades.
+	var chest_options := _opts_base().slice(0, 3)
 	chest_options[0]["name"] = "普通皮革胸带（红）"
 	chest_options[1]["name"] = "高级皮革胸带（黑）"
 	chest_options[2]["name"] = "强化皮革胸带（蓝）"
-	chest_options[3]["name"] = "普通胸绳（浅棕）"
-	chest_options[4]["name"] = "高级胸绳（红色）"
-	chest_options[5]["name"] = "强化胸绳（蓝色）"
+	chest_options.append({"name": "胸绳（随上身绳缚）", "kind": Binding.Kind.ROPE, "follow_upper": true})
 	rows.append(_std("chest", "胸部胸带/胸绳", &"nipples", chest_options, "chest"))
 	rows.append(_std("ring", "乳环", &"nipples", _named(Binding.CHOICES_BY_SLOT[&"nipples"]), "ring"))
 	var upper_combos: Array = [
@@ -1878,7 +1878,10 @@ func _wear_option(spec: Dictionary, option: Dictionary, target = null) -> bool:
 		"eggs":
 			ok = StringName(target.equip_egg(option["site"])) != &""
 		"upper":
+			var had_chest := false
 			if target.upper_rope:
+				var old_chest = target.binding_at(target.chest_belt_slot())
+				had_chest = old_chest != null and old_chest.is_chest_rope
 				# Drop the old set without a generic refresh in between: mid-swap the
 				# arm anchors are gone, so refresh would detach an independent chest
 				# rope before the replacement set can hold it again.
@@ -1888,6 +1891,11 @@ func _wear_option(spec: Dictionary, option: Dictionary, target = null) -> bool:
 			var grade := int(option.get("grade", 2))
 			target.equip_upper_rope(int(option["front"]), int(option["back"]), grade, 1.0)
 			ok = target.upper_rope != null and int(target.upper_rope.front) == int(option["front"]) and int(target.upper_rope.back) == int(option["back"]) and int(target.upper_rope.grade) == grade
+			if ok and had_chest:
+				# A worn chest rope follows the new upper rope's grade and colour.
+				var chest_now = target.binding_at(target.chest_belt_slot())
+				if chest_now != null and chest_now.is_chest_rope and int(chest_now.level) != grade:
+					target.equip_binding(&"nipples", Binding.Kind.ROPE, false, false, grade >= 3, grade >= 4)
 		"tape":
 			_erase_row(spec, target)
 			var kind := int(option["kind"])
@@ -1941,11 +1949,21 @@ func _wear_option(spec: Dictionary, option: Dictionary, target = null) -> bool:
 		_:
 			_erase_row(spec, target)
 			var kind := int(option["kind"])
-			target.equip_binding(StringName(spec["slot"]), kind, bool(option.get("dildo", false)), false, bool(option.get("advanced", false)), bool(option.get("navy", false)))
+			var advanced := bool(option.get("advanced", false))
+			var navy := bool(option.get("navy", false))
+			if special == "chest" and bool(option.get("follow_upper", false)):
+				# A chest rope is not an independent grade: copy the worn upper
+				# rope's grade (2/3/4 -> plain/advanced/navy), so colour matches too.
+				var upper = target.upper_rope
+				advanced = upper != null and int(upper.grade) >= 3
+				navy = upper != null and int(upper.grade) >= 4
+			target.equip_binding(StringName(spec["slot"]), kind, bool(option.get("dildo", false)), false, advanced, navy)
 			# A chest rope/belt moves beside the nipple ring; check where it actually went.
 			var check_slot: StringName = target.chest_belt_slot() if special == "chest" else StringName(spec["slot"])
 			var item = target.binding_at(check_slot)
-			ok = item != null and int(item.kind) == kind and (not bool(option.get("dildo", false)) or item.dildo_gag) and (not bool(option.get("advanced", false)) or item.advanced) and (not bool(option.get("navy", false)) or item.navy)
+			ok = item != null and int(item.kind) == kind and (not bool(option.get("dildo", false)) or item.dildo_gag) and (not advanced or item.advanced) and (not navy or item.navy)
+			if special == "chest" and bool(option.get("follow_upper", false)):
+				ok = ok and target.upper_rope != null and item != null and int(item.level) == int(target.upper_rope.grade)
 	if real:
 		target.free_kinds = previous_free_kinds
 	target.settle_equipment()
@@ -2031,8 +2049,18 @@ func _worn_option_index(key: String, spec: Dictionary, target = null) -> int:
 	else:
 		item = target.binding_at(StringName(spec.get("slot", &"")))
 	if item == null: return -1
+	if special == "chest" and item.is_chest_rope:
+		# One chest-rope option covers every grade: the rope follows the upper set.
+		return _chest_follow_index(options)
 	for i in options.size():
 		if _item_matches_option(item, options[i], key == "mouth"):
+			return i
+	return -1
+
+# Index of the single chest-rope option that follows the worn upper rope.
+func _chest_follow_index(options: Array) -> int:
+	for i in options.size():
+		if bool(options[i].get("follow_upper", false)):
 			return i
 	return -1
 
@@ -2092,6 +2120,11 @@ func _restore_snapshot(target, state: Dictionary, select_picks := true) -> bool:
 			var pv = picks[key]
 			if not (pv is int or pv is float): continue
 			var picker: OptionButton = rows[key]["picker"]
+			if key == "chest" and int(pv) >= 3 and int(pv) <= 5:
+				# Old files saved three independent chest-rope grades (3/4/5).
+				# They all now point at the single follow-upper option.
+				var follow := _chest_follow_index(rows[key]["spec"]["options"])
+				if follow >= 0: pv = follow
 			if int(pv) >= 0 and int(pv) < picker.item_count:
 				picker.select(int(pv))
 	_clear_body(target)
@@ -2105,6 +2138,8 @@ func _restore_snapshot(target, state: Dictionary, select_picks := true) -> bool:
 			var options: Array = spec["options"]
 			var idx = worn_state[key]
 			if not (idx is int or idx is float): continue
+			if key == "chest" and int(idx) >= 3 and int(idx) <= 5:
+				idx = _chest_follow_index(options)
 			if int(idx) < 0 or int(idx) >= options.size(): continue
 			if _wear_option(spec, options[int(idx)], target):
 				restored_any = true
