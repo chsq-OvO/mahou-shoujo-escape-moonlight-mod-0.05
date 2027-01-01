@@ -12,6 +12,7 @@ merge_dryrun/
 *.7z
 
 # Build outputs & caches
+__pycache__/
 compiled/
 compiled_selftest/
 compiled_android/

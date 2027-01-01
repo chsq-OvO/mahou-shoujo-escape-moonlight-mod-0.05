@@ -10,7 +10,7 @@ import hashlib
 import struct
 
 from build_apk import (BASE, UPDATE, REPO, MOD, NAME, SCRIPTS, REMAPS, GDC_DIRS,
-                       OUT, sha256_file)
+                       OUT, OFFICIAL_ENTRIES, NEW_FILES, sha256_file)
 
 if not __debug__:
     raise RuntimeError("Run without -O")
@@ -105,7 +105,7 @@ def pck_hashes(path):
 def verify_pc(path):
     source, target = pck_hashes(PC), pck_hashes(path)
     files = SCRIPTS | REMAPS
-    assert len(source) == 4877 and len(target) == 4883
+    assert len(source) == OFFICIAL_ENTRIES and len(target) == len(source) + len(NEW_FILES)
     assert set(target) == set(source) | set(files)
     for rel in target:
         assert target[rel] == (sha256_file(GDC / files[rel]) if rel in files else source[rel]), rel
@@ -116,8 +116,8 @@ def verify_pc(path):
 
 def pc():
     check_receipt()
-    assert PC.stat().st_size == 478005192
-    assert sha256_file(PC) == "971ec6813efe648d8e1600affaccf9dbebb81fbd17e6e4c8c97d188eb3f76a83"
+    assert PC.stat().st_size == 478021048
+    assert sha256_file(PC) == "4edb12f0022a1d74a2434fc16b251cc17f152f93a95a5c97144a3143158e71dd"
     files = SCRIPTS | REMAPS
     patch = ["--patch-file=" + (GDC / dest).as_posix() + "=res://" + rel for rel, dest in files.items()]
     temp = UPDATE / "patched.exe"

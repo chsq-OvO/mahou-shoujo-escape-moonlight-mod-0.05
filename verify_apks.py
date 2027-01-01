@@ -1,7 +1,7 @@
 """Verify the exact 0.05fix delta, signatures and Android metadata."""
 import shutil, hashlib, os, struct, zipfile, subprocess, re
 from build_apk import (SRC, OUT, BASE, SCRIPTS, GDC_DIRS, NAME, NEW_GDC as added,
-                       OFFICIAL_SHA256 as OFFICIAL_SHA, SIG_FILES as SIG)
+                       OFFICIAL_ENTRIES, OFFICIAL_SHA256 as OFFICIAL_SHA, SIG_FILES as SIG)
 
 MOD_GDC = {"assets/" + p for p in SCRIPTS}
 NEW_GDC = {"assets/" + p for p in added}
@@ -44,7 +44,7 @@ src_names = [i.filename for i in zs.infolist()]; src_set = set(src_names)
 assert len(src_set) == len(src_names) and SIG <= src_set
 expected_names = (src_set - SIG) | NEW
 hdr, idx = parse_dir(zs.read("assets/assets.sparsepck"))
-assert len(idx) == 4877
+assert len(idx) == OFFICIAL_ENTRIES
 assert len(MOD_GDC) == 32 and len(NEW_GDC) == len(REMAPS) == 3
 assert len(NEW) == 6 and not NEW.intersection(src_set)
 src_by = {p: (ofs, size, md5, fl) for p, ofs, size, md5, fl in idx}
@@ -66,7 +66,7 @@ for variant in ("coexist",):
         assert expected_names <= set(names), sorted(expected_names - set(names))[:5]
         # index
         h2, idx2 = parse_dir(z.read("assets/assets.sparsepck"))
-        assert h2 == hdr and len(idx2) == len(idx) + len(NEW) == 4883, len(idx2)
+        assert h2 == hdr and len(idx2) == len(idx) + len(NEW), len(idx2)
         by = {p: (ofs, size, md5, fl) for p, ofs, size, md5, fl in idx2}
         assert len(by) == len(idx2)
         for p, ofs, size, md5, fl in idx2:
@@ -99,7 +99,7 @@ for variant in ("coexist",):
         man, arsc = z.read("AndroidManifest.xml"), z.read("resources.arsc")
         assert "org.mahou.escape.factory".encode("utf-16le") not in man and man.count("org.mahou.escape.modpack".encode("utf-16le")) == 3
         assert "逃出地下工厂".encode("utf-16le") not in arsc and arsc.count("地下工厂改版".encode("utf-16le")) == 42
-        print(f"   index 4883; replaced {len(changed)}; added {len(NEW)}; gdc {len(MOD_GDC)} exact; remaps {len(REMAPS)}; unchanged bytes {compared}; coexist manifest/arsc OK; extra sig entries {len(extra_sig)}")
+        print(f"   index {len(idx2)}; replaced {len(changed)}; added {len(NEW)}; gdc {len(MOD_GDC)} exact; remaps {len(REMAPS)}; unchanged bytes {compared}; coexist manifest/arsc OK; extra sig entries {len(extra_sig)}")
 print("ALL ANDROID STATIC CHECKS PASSED (coexist unsigned+signed)")
 
 bt = BASE.parent / "apk/tools/bt/android-15"

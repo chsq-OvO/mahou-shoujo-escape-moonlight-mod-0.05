@@ -15,8 +15,9 @@ OUT = UPDATE / "apk_out"
 SRC = BASE / "official_downloads/MahouEscape-0.05fix-Android.apk"
 for folder in (WORK, OUT):
     folder.mkdir(parents=True, exist_ok=True)
-OFFICIAL_SHA256 = "ba654dd3d335a4cfa9d384cf2e552450d5a29d7ca5c5f8cfc604602c4574eaee"
-OFFICIAL_SIZE = 401909928
+OFFICIAL_SHA256 = "a4a0dd3a92cf0f88fdc9181a0d29540fd5af18be8b0627621161f142ef383022"
+OFFICIAL_SIZE = 401922401
+OFFICIAL_ENTRIES = 4879
 MOD = REPO / "new_mod"
 SCRIPTS = {p.relative_to(MOD).as_posix() + "c": p.name + "c" for p in sorted(MOD.rglob("*.gd"))}
 assert len(set(SCRIPTS.values())) == len(SCRIPTS)
@@ -93,7 +94,7 @@ def main():
     assert zsrc.testzip() is None and SIG_FILES <= orig_names
     header_o, base_entries = parse_pck_dir(zsrc.read("assets/assets.sparsepck"))
     by_official = {e[0]: e for e in base_entries}
-    assert len(by_official) == len(base_entries) == 4877
+    assert len(by_official) == len(base_entries) == OFFICIAL_ENTRIES
     for p, ofs, size, md5, fl in base_entries:
         n = "assets/" + p
         data = zsrc.read(n)
@@ -170,7 +171,7 @@ def main():
         new_index = build_pck_dir(header_o, entries)
         h2, e2 = parse_pck_dir(new_index)
         assert h2 == header_o and e2 == entries
-        assert len(entries) == len(base_entries) + len(NEW_FILES) == 4883, len(entries)
+        assert len(entries) == len(base_entries) + len(NEW_FILES), len(entries)
         replacements["assets/assets.sparsepck"] = new_index
         print(f"  [{variant}] sparse index: {len(entries)} entries, {len(new_index)} bytes")
         return replacements

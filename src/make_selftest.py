@@ -24,15 +24,19 @@ import ui_probes
 def execute(name, path, args):
     sandbox = ST / ("test_" + name + "_" + str(os.getpid()))
     sandbox.mkdir(exist_ok=True)
+    cache = sandbox / "localappdata"
+    cache.mkdir(exist_ok=True)
     log = OUT / (name + ".log")
+    env = dict(os.environ, APPDATA=str(sandbox), LOCALAPPDATA=str(cache),
+               XDG_DATA_HOME=str(sandbox / "data"), XDG_CACHE_HOME=str(sandbox / "cache"))
     with log.open("wb") as stream:
         proc = subprocess.run([GODOT, "--headless", "--path", path, *args],
-                              cwd=sandbox, env=dict(os.environ, APPDATA=str(sandbox)),
+                              cwd=sandbox, env=env,
                               stdout=stream, stderr=subprocess.STDOUT, timeout=480)
     (OUT / (name + ".exit")).write_text(str(proc.returncode))
     text = log.read_text(encoding="utf-8", errors="replace")
     print(name, proc.returncode, text.strip().split("\n")[-1:], flush=True)
-    if proc.returncode or "ERROR:" in text or "Invalid call" in text or "[MSTEST] FAIL" in text:
+    if proc.returncode or "ERROR:" in text.replace("ERROR: Failed to read the root certificate store.", "") or "Invalid call" in text or "[MSTEST] FAIL" in text:
         raise RuntimeError(str(log))
     return text
 
@@ -43,6 +47,8 @@ def prepare():
             raise RuntimeError(str(path))
         if not path.exists():
             shutil.copytree(UP, path, ignore=shutil.ignore_patterns(".godot", ".git"))
+        # The gate update also changes translated menu text in existing sandboxes.
+        shutil.copyfile(UP / "factory/menu.tsv", path / "factory/menu.tsv")
         for source in UP.rglob("*.gd"):
             dest = path / source.relative_to(UP)
             dest.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))

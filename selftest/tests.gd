@@ -1055,6 +1055,7 @@ func _test_interface_005() -> void:
 	var panel = stage.get_node("Overlay/Location/CommandPanel")
 	var bar = panel.spells
 	var old_layout := Options.swapped_ui
+	var old_opacity := Options.hud_opacity
 	var old_fold: bool = panel.Playfield.folded
 	var old_magic: int = actor.magic_proficiency
 	for rank in [4,5,10,0,5]:
@@ -1063,11 +1064,20 @@ func _test_interface_005() -> void:
 	_check([actor.Inventory.pocket_capacity(0),actor.Inventory.pocket_capacity(5),actor.Inventory.pocket_capacity(10)] == [2,3,4],"official departure limits")
 	actor.magic_proficiency = old_magic
 	_check(Options.store_option("ui","swapped",true) and Options._saved_layout(),"swapped persisted")
+	Options.hud_opacity = Vector2i(25,75)
+	panel.apply_opacity(Options.hud_opacity)
 	panel._fold_panel(false)
+	_check(bar.actions.modulate.a == .75 and panel.anatomy.modulate.a == .25 and panel.portrait_zoom.modulate.a == .75, "swapped opacity follows screen position")
+	Options.hud_opacity = Vector2i(0,50)
+	panel.apply_opacity(Options.hud_opacity)
+	_check(bar.actions.modulate.a == .5 and panel.anatomy.modulate.a == 0 and panel.portrait_zoom.modulate.a == .5, "swapped opacity live preview")
 	_check(panel.anatomy.get_parent() == panel and panel.worn_grid.horizontal and bar.actions.position.x >= panel.size.x-292 and not bar.actions.get_global_rect().intersects(panel.anatomy.get_global_rect()),"swapped spells and worn grid")
 	_check(bar._columns == (1 if bar.buttons.size() <= 5 else 2) and bar._span_last == (bar.buttons.size()>5 and bar.buttons.size()%2==1),"skill grid columns and span")
 	panel._fold_panel(true)
 	_check(not panel.worn_grid.horizontal and bar.actions.position.y > panel.size.y*.5,"fold returns spells to bottom")
+	_check(bar.actions.modulate.a == 0 and panel.anatomy.modulate.a == .5 and panel.portrait_zoom.modulate.a == .5, "fold restores opacity groups")
+	Options.hud_opacity = old_opacity
+	panel.apply_opacity(old_opacity)
 	Options.store_option("ui","swapped",old_layout)
 	panel._fold_panel(old_fold)
 	panel._open_portrait_view()

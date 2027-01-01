@@ -1,6 +1,6 @@
 # 逃出地下工厂_改版_0.05
 
-以 [Nerou2 官方 0.05fix](https://github.com/Nerou2/mahou-shoujo-escape-godot/tree/1f81d4a26b6e65196abf64c75e2daedaaee57256) 为基线的非官方改版。保留自宅、星衣典藏、硬核模式、社区模组、自动存档、整份进度及多存档。源码的 config/version 保持 0.05fix，交付名为 0.05。仓库只收录增量脚本、补丁、构建工具、自测与文档。
+以 [Nerou2 官方 0.05fix](https://github.com/Nerou2/mahou-shoujo-escape-godot/tree/58d7159772) 为基线的非官方改版。保留自宅、星衣典藏、硬核模式、社区模组、自动存档、整份进度及多存档。源码的 config/version 保持 0.05fix，交付名为 0.05。仓库只收录增量脚本、补丁、构建工具、自测与文档。
 
 - [导入 0.04 老存档](docs/0.05_老存档导入.md) 说明个人档、预设档和编号槽位的导入、覆盖、备份与折算规则。
 - [0.05 移植记录](docs/0.05_移植记录.md) 列出 29 份官方脚本改动、3 份新增脚本及验证方式。
@@ -8,6 +8,8 @@
 - [0.04 原功能清单](docs/0.04_完整改动说明.md) 与同期文档保留作历史参考。
 
 ## 使用
+
+PC 版从 0.05 起支持按安装目录独立存档。EXE 旁的 `Saves/` 已有可写的 0.05 存档时优先使用该目录。若没有此目录或用户数据目录已有存档，游戏也可能继续使用 `user://`。要隔离官方版和改版，请分目录安装并确认实际存档位置。升级前备份存档，跨目录迁移可用存档管理器导出和导入。
 
 标题页「菜单 → 存档管理」支持旧版养成 ZIP。转换报告会展示等级、货币、物品、技能折算。导出 0.05 读档时，ZIP 的 `manifest.json` 会另外附带可选的 `profile_extras`（当前外观选择 `wardrobe` 与技能栏顺序 `bar`，每项带 size/sha256）；导入后这些设置写入该档案新生成的开局读档，官方 0.05 忽略该键、照常只用 4 个 cfg。选择独立档案或确认覆盖后，再从「读档」进入自宅。标题顶部可打开存档列表。局内进度、结算、天赋和技能顺序跟随所属存档。
 
@@ -21,6 +23,7 @@
 
 ```powershell
 python -X utf8 -B src/make_selftest.py
+python -X utf8 -B src/make_selftest.py random_map scene_terms departure_terms_005 exit_circle_005 archive_005
 python -X utf8 -B src/make_selftest.py field_layout_005 interface_scale_005 inventory_drag_005
 python -X utf8 -B build.py compile pc android
 python -X utf8 -B build.py sign verify

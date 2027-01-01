@@ -425,6 +425,7 @@ func _ready() -> void:
 	add_child(inventory_area)
 	bag.panel_bounds = inventory_area
 	bag.item_row.reparent(self,false)
+	bag.item_row.visibility_changed.connect(_queue_layout)
 	bag.caption.clip_text = true
 	bag.caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	bag.caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -439,6 +440,7 @@ func _ready() -> void:
 	move_child(tab,-1)
 	move_child(auto_fold,-1)
 	move_child(status_rail,-1)
+	move_child(bag.item_row,-1)
 	bead_view.visibility_changed.connect(_queue_layout)
 	actor.body.durability_changed.connect(_sync_beads)
 	actor.body.durability_changed.connect(func():
@@ -469,11 +471,17 @@ func _ready() -> void:
 	apply_opacity(DisplayOptions.hud_opacity)
 
 func apply_opacity(percent: Vector2i) -> void:
-	for node: Control in [dock,item_dock,spell_dock,poses,moves,spells.actions,inventory_area,bag]:
+	for node: Control in [dock,item_dock,spell_dock,poses,moves,inventory_area,bag]:
 		node.modulate.a = percent.x / 100.0
-	for node: Control in [side,anatomy,gear_surface,tab,auto_fold,status_rail,bead_view]:
+	for node: Control in [side,gear_surface,tab,auto_fold,status_rail,bead_view,portrait_zoom]:
 		node.modulate.a = percent.y / 100.0
+	_apply_layout_opacity(percent)
 	_portrait_background(percent.y)
+
+func _apply_layout_opacity(percent: Vector2i) -> void:
+	var swapped := anatomy.get_parent() == self
+	spells.actions.modulate.a = (percent.y if swapped else percent.x) / 100.0
+	anatomy.modulate.a = (percent.x if swapped else percent.y) / 100.0
 
 func _portrait_background(percent: int) -> void:
 	# Only the frame is drawn on this node. Character layers keep their own alpha.
@@ -546,6 +554,7 @@ func _input(event: InputEvent) -> void:
 		if (event is InputEventScreenTouch or event is InputEventMouseButton) and event.pressed and not status_rail.get_global_rect().has_point(event.position):
 			sheet.effects.clear_selection()
 	if not auto_fold.button_pressed: return
+	if event is InputEventMouse and bag.item_row.visible and bag.item_row.get_global_rect().has_point(event.position): return
 	var hover := event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION
 	if hover:
 		if event.button_mask or get_viewport().gui_is_dragging(): return
@@ -1084,7 +1093,9 @@ func _layout() -> void:
 	var gear_top := side_bottom - gear_height
 	var swapped := DisplayOptions.swapped_ui and not Playfield.folded
 	var equip_host: Control = self if swapped else drawer
-	if anatomy.get_parent() != equip_host: anatomy.reparent(equip_host,false)
+	if anatomy.get_parent() != equip_host:
+		anatomy.reparent(equip_host,false)
+		_apply_layout_opacity(DisplayOptions.hud_opacity)
 	worn_grid.set_horizontal(swapped and not sheet.backdrop.is_visible_in_tree())
 	drawer.visible = not Playfield.folded or _open or (_slide != null and _slide.is_running())
 	anatomy.visible = drawer.visible
@@ -1147,7 +1158,9 @@ func _layout() -> void:
 	var magic_x := 12.0 + motion_w + gap
 	var tech_w := maxf(moves.get_combined_minimum_size().x,roundf(lerpf(144,172,space)))
 	# Fit just the command row when the selected UI scale leaves too little room.
-	var fixed_w := magic_x + tech_w + gap*2 + 12
+	var star: Button = hud.transformation_button
+	var star_w := star.custom_minimum_size.x + gap if star and star.visible else 0.0
+	var fixed_w := magic_x + tech_w + gap*2 + 12 + star_w
 	var row_width := maxf(size.x, fixed_w + bag_min.x + spells.minimum_row_width(68))
 	# Keep adjacent scaled rectangles on a common binary pixel grid.
 	var fit := floorf(size.x / row_width * 256.0) / 256.0
@@ -1155,7 +1168,7 @@ func _layout() -> void:
 	var bag_w := maxf(bag_min.x,minf(clampf(row_width * .36,520,612),room_for_bag))
 	var bag_x := row_width - bag_w - 12
 	var tech_x := bag_x - gap - tech_w
-	var available := tech_x - gap - magic_x
+	var available := tech_x - gap - magic_x - star_w
 	var magic_size: Vector2 = Vector2(available,SwappedEquipHeight) if swapped else spells.fit_row(available)
 	magic_x += floorf((available - magic_size.x) * .5)
 	for block: Control in [poses,moves,spell_dock,spells.actions,inventory_area,bag]:
@@ -1175,6 +1188,10 @@ func _layout() -> void:
 		_place(spells.actions,size.x-column_w+10,stats_height+(body_height-grid.y)*.5,grid.x,grid.y)
 	else:
 		_place(spells.actions,magic_x*fit,magic_y,magic_size.x,magic_size.y)
+	if star_w > 0:
+		# The transformation occupies a command tile and never covers the room.
+		var origin := (Vector2((tech_x-star_w)*fit,y)-spell_dock.position)/fit
+		_place(star,origin.x,origin.y,star.custom_minimum_size.x,Playfield.COMMAND_HEIGHT)
 	var bag_top := size.y - (6 + bag_min.y)*fit
 	_place(inventory_area,(bag_x-6)*fit,bag_top-6*fit,bag_w + 12,bag_min.y + 12)
 	_place(bag,bag_x*fit,bag_top,bag_w,bag_min.y)
@@ -1209,34 +1226,26 @@ func _layout_shortcuts(field_right: float) -> void:
 	var left: float = center.position.x
 	var right := field_right - 12.0
 	var bottom := minf(spell_dock.position.y,dock.position.y) - gap
-	var star: Button = hud.transformation_button
-	var has_star := star != null and star.visible
 	var tray: HBoxContainer = bag.item_row
 	var pad: float = bag.TrayPadding
 	var natural := tray.get_combined_minimum_size()
-	var has_item := natural.y > 0
-	var height := maxf(natural.y,bag.TrayHeight) + pad*2
 	var top := bottom
-	if has_star:
-		star.size.y = height
-		star.position = (Vector2(left,bottom-height*fit) - spell_dock.position) / fit
-		top = bottom - height*fit
-	tray.scale = Vector2.ONE * fit
-	if has_item:
+	if natural.y > 0:
+		var pinned: bool = bag.field_tray()
+		var bounds := bag.get_global_rect() as Rect2
 		var span := (natural.x + pad*2) * fit
-		var start := left
-		var edge: float = center.get_global_rect().end.x
-		if has_star:
-			var after_star := left + star.size.x * fit + gap
-			if after_star + span <= right:
-				start = after_star
-				edge = moves.get_global_rect().end.x
-			else:
-				bottom = top - gap
-		start = minf(start,right - span)
-		span = maxf(span,minf(right,edge) - start)
-		top = bottom - height*fit
-		_place(tray,start+pad*fit,top+pad*fit,span/fit-pad*2,natural.y)
+		var width := minf(bounds.size.x, maxf(span, bounds.size.x*.78))
+		var start := bounds.end.x - width
+		if pinned:
+			width = minf(span, right - 12)
+			start = minf(left,right - width)
+		else:
+			bottom = bounds.position.y - 6*fit
+		var scale_factor := minf(fit,width / (natural.x + pad*2))
+		tray.scale = Vector2.ONE * scale_factor
+		var y := bottom - (natural.y + pad*2)*scale_factor
+		_place(tray,start+pad*scale_factor,y+pad*scale_factor,width/scale_factor-pad*2,natural.y)
+		if tray.visible: top = minf(top,y)
 	else:
 		_place(tray,right,top,0,0)
 	spells.context.position = Vector2(right-spells.context.size.x,top-gap-spells.context.size.y)

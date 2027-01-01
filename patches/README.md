@@ -1,6 +1,6 @@
 # 官方 0.05fix 增量补丁
 
-基线为 Nerou2 的 0.05fix（1f81d4a26b6e65196abf64c75e2daedaaee57256）。请复制一份干净官方源码，把脚本换行转为 LF，切到副本根目录。两个补丁均以项目根目录为起点。
+基线为 Nerou2 的 0.05fix（58d7159772，2027-01-01 更新版）。请复制一份干净官方源码，把脚本换行转为 LF，切到副本根目录。两个补丁均以项目根目录为起点。
 
 ```powershell
 git apply --check <补丁目录>/changed-official-29.patch <补丁目录>/new-files-3.patch

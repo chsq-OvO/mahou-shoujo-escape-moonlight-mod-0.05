@@ -9,6 +9,37 @@ def prepare(folder: Path):
     def save(name, code):
         (folder / ("verify_" + name + "_005.gd")).write_text(code, encoding="utf-8", newline="\n")
 
+    # Departure uses the official quota. A run always serializes eight pockets.
+    archive = source("archive")
+    for old, new in [
+        ("bag.pockets.size() == 3 and not bag.pockets[2]", "bag.pockets.size() == 8 and bag.pockets.slice(2).count(null) == 6"),
+        ("bag.pockets.count(null)==1", "bag.pockets.count(null)==6"),
+        ("before.items.pockets.size() == count", "before.items.pockets.size() == 8"),
+        ("before.items.pockets = [] if rank == 0 else [0]", "before.items.pockets = [] if rank == 0 else ([0,0,0,0,0] if rank == 5 else [0,0,0,0,0,0])"),
+        ("bag.pockets.size() == count, \"resize old save", "bag.pockets.size() == 8 and bag.pockets.count(null) == 8, \"resize old save"),
+        ("bag.pockets.size() == count and bag.pockets.all(", "bag.pockets.size() == 8 and bag.pockets.count(null) == 8-count and bag.pockets.slice(0,count).all("),
+        ("not bag.pockets.has(null)", "bag.pockets.size() == 8 and bag.pockets.count(null) == 8-count and not bag.pockets.slice(0,count).has(null)"),
+        ("old.items.pockets.pop_back()", 'old.items.pockets.resize(7)\n\tcheck(not Slots._can_restore(old),"reject seven pockets")\n\told.items.pockets.resize(stock.size())'),
+        ("bag.pockets.size() == count and not bag.pockets[-1]", "bag.pockets.size() == 8 and bag.pockets.count(null) == 8-stock.size()"),
+    ]:
+        if archive.count(old) != 1:
+            raise ValueError(f"Upstream archive assertion changed: {old}")
+        archive = archive.replace(old, new)
+    save("archive", archive)
+
+    # pocket_echo needs an accessible backpack. Keep all upstream noise checks.
+    departure = source("departure_terms")
+    setup = '\tTerms.install({"pocket_echo":2})\n\tactor.mana = 40'
+    if departure.count(setup) != 1:
+        raise ValueError("Upstream pocket_echo setup changed")
+    save("departure_terms", departure.replace(setup, "\tactor.magic_proficiency = 5\n" + setup))
+
+    circle = source("exit_circle")
+    old = "returned.pockets.count(null)==4"
+    if circle.count(old) != 1:
+        raise ValueError("Upstream exit-circle inventory assertion changed")
+    save("exit_circle", circle.replace(old, "returned.pockets.size()==8 and returned.pockets.count(null)==8"))
+
     # There are only nine distinct tool types for ten test cells.
     layout = source("field_layout").replace("stage.Loot.tool(index)", "stage.Loot.tool(index % stage.Loot.Catalog.ids(\"tool\").size())")
     layout = layout.replace("var storage := range(bag.Slot.size()", "if actor.magic_proficiency < 5: actor.magic_proficiency = 5\n\tvar storage := range(bag.Slot.size()")
