@@ -1,6 +1,6 @@
 extends "res://tools/verify_autosave.gd"
 
-# The pause-menu Moonlight entry must also exist in the residence, where the
+# The pause-menu console entry must also exist in the residence, where the
 # stage is home.gd rather than factory.gd and hud.factory is null.
 func run() -> void:
 	var folder := "user://home_pause_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
@@ -16,13 +16,13 @@ func run() -> void:
 	check(home.hud.factory == null, "residence has no factory")
 	var menu = home.hud.get_node("PauseMenu")
 	var cu = home.player.cosmetic_ui
-	check(cu != null and cu.ui != null, "residence player has the Moonlight panel")
+	check(cu != null and cu.ui != null, "residence player has the console panel")
 	check(menu.open_menu(), "pause opens in the residence")
 	await process_frame
-	check(menu.moonlight_button.is_visible_in_tree(), "Moonlight entry is shown in the residence pause menu")
-	menu.moonlight_button.pressed.emit()
+	check(menu.console_button.is_visible_in_tree() and menu.console_button.text == "✦ 控制台（F8）", "console entry is shown in the residence pause menu")
+	menu.console_button.pressed.emit()
 	for i in 3: await process_frame
-	check(cu.ui.visible and not menu.visible, "residence entry opens the Moonlight panel")
+	check(cu.ui.visible and not menu.visible, "residence entry opens the console panel")
 	cu.toggle()
 	await process_frame
 	check(not cu.ui.visible and menu.visible, "closing the panel returns to the pause menu")

@@ -1,6 +1,6 @@
 
 # ============================================================================
-# Native selftest for the Moonlight-style console (test-only copy).
+# Native selftest for the F8 console (test-only copy).
 # Driven by MOONLIGHT_SELFTEST=1 once the running factory stage exists.
 # ============================================================================
 
@@ -11,9 +11,9 @@ var _st_fail := 0
 func _process(_dt: float) -> void:
 	if not OS.has_environment("MOONLIGHT_SELFTEST") or _selftest_started:
 		return
-	if util == null or actor == null or rows.is_empty():
+	if trainer == null or actor == null or rows.is_empty():
 		return
-	var st = util.stage()
+	var st = actor.get_parent()
 	if st != null and st.get("containers") != null:
 		_selftest_started = true
 		_run_selftest.call_deferred()
@@ -77,16 +77,32 @@ func _test_garter_clear() -> void:
 	bag.thighs[1] = right
 	_pick_wear("eyes", 0)
 	_check(b.wears_garter() and stored != null and b.is_worn(&"eyes"), "garter and another restraint fitted together")
+	_pick_wear("mid_thigh", 0)
+	var belt = b.binding_at(&"mid_thigh")
+	_select_category("body")
+	_on_clear_all()
+	_check(not b.is_worn(&"eyes") and belt != null and b.binding_at(&"mid_thigh") == belt, "body clear leaves leg equipment intact")
+	_pick_wear("eyes", 0)
+	_select_category("legs")
+	_on_clear_all()
+	_check(not b.is_worn(&"mid_thigh") and b.is_worn(&"eyes") and b.binding_at(&"thigh_root") == garter, "legs clear keeps garter and body equipment")
+	_pick_wear("mid_thigh", 0)
+	_select_category("all")
 	_on_clear_all()
 	_check(b._worn.size() == 1 and b.binding_at(&"thigh_root") == garter and bag.garter == stored and bag.thighs == [left, right], "workshop clear keeps original garter and both stored items")
 	_pick_wear("upper", 4)
-	var removed: int = util.all_off_real()
-	_check(removed > 0 and b.upper_rope == null and b._worn.size() == 1 and b.binding_at(&"thigh_root") == garter and bag.thighs == [left, right], "all_off_real clears the assembly but keeps loaded garter")
-	for row in [10, 11]:
+	var rope_state := _sig(b)
+	_select_category("arms")
+	_on_clear_all()
+	_check(b.upper_rope != null and _sig(b) == rope_state, "arms clear preserves the torso rope assembly")
+	_select_category("all")
+	var removed: int = trainer.strip_real()
+	_check(removed > 0 and b.upper_rope == null and b._worn.size() == 1 and b.binding_at(&"thigh_root") == garter and bag.thighs == [left, right], "strip_real clears the assembly but keeps loaded garter")
+	for command in ["auto", "strip"]:
 		_pick_wear("eyes", 0)
-		trainer._set_row(row, true)
-		trainer._set_row(row, false)
-		_check(b._worn.size() == 1 and b.wears_garter() and bag.garter == stored and bag.thighs == [left, right], "trainer row %d keeps both garter slots" % row)
+		_press(command)
+		if command == "auto": _press(command)
+		_check(b._worn.size() == 1 and b.wears_garter() and bag.garter == stored and bag.thighs == [left, right], command + " keeps both garter slots")
 	bag.thighs.fill(null)
 	_on_remove("thigh_root")
 	_check(not b.wears_garter() and bag.garter == null, "explicit garter removal still works")
@@ -143,6 +159,7 @@ func _test_k9_shield() -> void:
 	_check(fitted and info.count == 1 and info.get("capacity") == 2, "K9 tail occupies a slot without counting as a regular egg")
 	_on_remove("eggs")
 	_check(cosmetic.binding_at(slot) == tail and cosmetic.egg_slots().size() == 1 and _row_worn_info("eggs").count == 0, "egg clear preserves the K9 tail")
+	_select_category("all")
 	_on_clear_all()
 	_check(cosmetic.binding_at(slot) == null and cosmetic._worn.is_empty(), "workshop layer clear releases a leftover K9 tail")
 	_set_mode(MODE_REAL)
@@ -220,6 +237,13 @@ func _test_k9_workshop() -> void:
 	_check(String(rows["k9_front"]["name"].text).find("已锁定") >= 0 and _k9_paw_row_locked("k9_front") and _k9_paw_row_locked("k9_hind"), "worn front/hind rows are marked locked")
 	_check(not rows["armbinder"]["dot"].text.contains("●") and int(_row_worn_info("armbinder").get("index", -1)) == -1, "the ordinary armbinder row does not claim the K9 paw")
 	_check(_worn_option_index("k9_front", rows["k9_front"]["spec"], b) == plus_i and _worn_option_index("k9_tail", rows["k9_tail"]["spec"], b) == tail_i4, "worn K9 parts map back to their picked options")
+
+	var paw_wear := [front.durability, front.slip_durability, tail.durability]
+	_press("low")
+	_check(front.durability == 1.0 and front.slip_durability == 1.0 and hind.durability == 1.0 and hind.slip_durability == 1.0, "K9 Plus floor on both tracks")
+	_check(tail.durability == 0.01, "ordinary accessories receive low wear too")
+	_press("low")
+	_check(paw_wear == [front.durability, front.slip_durability, tail.durability], "K9 and accessory durability restored")
 
 	# --- workshop-fitted K9 shows the standalone K9 portrait card --------------
 	# The selftest save has no K9 term active, so mods/k9/ending.gd is not
@@ -474,6 +498,7 @@ func _test_k9_workshop() -> void:
 		_check(not actor.k9_prone, "the crawl button leaves the appearance K9 prone state")
 	actor.k9_prone = false
 	actor.apply_fitted_posture(actor.Posture.SITTING, actor.global_position)
+	_select_category("all")
 	_on_clear_all()
 	_check(cosmetic._worn.is_empty() and b._worn.is_empty() and not actor.k9_active(), "pure layer clear-all releases appearance K9 without touching the real body")
 	_set_mode(MODE_REAL)
@@ -497,7 +522,7 @@ func _test_k9_workshop() -> void:
 	Options.k9_enabled = true
 	_apply_filter()
 
-	# --- clear actions: 解除当前层 keeps garter but releases K9; 全部脱下 empties all
+	# Both bulk actions keep a worn garter and release K9.
 	_clear_body(b)
 	_clear_body(cosmetic)
 	_pick_wear("thigh_root", rows["thigh_root"]["picker"].item_count - 1)
@@ -516,56 +541,297 @@ func _test_k9_workshop() -> void:
 	_wear_option(rows["k9_tail"]["spec"], rows["k9_tail"]["spec"]["options"][tail_i4], b)
 	_pick_wear("eyes", 0)
 	_check(b.wears_garter() and b.binding_at(&"armbinder") != null and int(b.binding_at(&"armbinder").kind) == int(Binding.Kind.K9_FRONT) and b.egg_slots(&"").size() == 1, "garter + K9 front + K9 tail + eye gear fitted for clear test")
+	_select_category("all")
 	_on_clear_all()
 	_check(b._worn.size() == 1 and b.binding_at(&"thigh_root") == garter and b.wears_garter() and bag.garter == garter_bag and bag.thighs == [left2, right2], "解除当前层 keeps the original garter and bag items while releasing K9 and eyes")
+	_pick_wear("eyes", 0)
+	_select_category("arms")
+	_on_clear_target()
+	_check(b._worn.size() == 1 and b.binding_at(&"thigh_root") == garter and bag.garter == garter_bag and bag.thighs == [left2, right2], "全部脱下 ignores category and preserves the loaded garter")
+	_select_category("all")
 	_pick("k9_front", plus_i)
 	_pick("k9_hind", hind_i)
 	_pick("k9_tail", tail_i4)
 	_pick_wear("k9_hind", hind_i)
 	_check(int(b.binding_at(&"thigh_root").kind) == int(Binding.Kind.K9_HIND) and b.egg_slots(&"").size() == 1, "K9 hind and tail fitted over the kept garter before 全部脱下")
 	_on_clear_target()
-	_check(b._worn.is_empty(), "全部脱下 clears everything including the garter and K9")
+	_check(b._worn.is_empty(), "全部脱下 clears the K9 trio after the hind paw replaced the garter")
 	bag.thighs.fill(null)
+	for category in ["arms", "legs", "special"]:
+		_pick_wear("k9_front", plus_i)
+		_check(_k9_set_info(b)["count"] == 3, "K9 trio fitted before clearing " + category)
+		_select_category(category)
+		_on_clear_all()
+		_check(_k9_set_info(b)["count"] == 0, "whole K9 trio removed from " + category)
+		_select_category("all")
 	_clear_body(b)
 	_clear_body(cosmetic)
 	Options.k9_enabled = previous_k9
 	_apply_filter()
 	_set_mode(MODE_REAL)
 
-func _test_trainer_004() -> void:
+func _press(id: String) -> void:
+	trainer.buttons[id].pressed.emit()
+
+func _test_console_layout() -> void:
+	for pair in [[_trainer_page, 16], [_workshop_page, 20]]:
+		var lists: Array = pair[0].find_children("*", "ScrollContainer", false, false)
+		_check(lists.size() == 1 and lists[0].get_v_scroll_bar().custom_minimum_size.x == pair[1], "scrollbar width %d" % pair[1])
+	var counts := {"存": 0, "用": 0, "删": 0}
+	for child in _preset_hint.get_parent().get_children():
+		if child is Button and counts.has(child.text):
+			counts[child.text] += 1
+			_check(child.custom_minimum_size == Vector2(51, 30), "preset button size: " + child.text)
+	_check(counts == {"存": 3, "用": 3, "删": 3}, "all nine preset actions present")
+	var has_set := false
+	var has_refresh := false
+	for button in _workshop_page.find_children("*", "Button", true, false):
+		if button.text == "预设全套":
+			has_set = true
+		if button.text == "刷新" and button.get_parent() is HBoxContainer and button.get_index() > 0:
+			var previous: Node = button.get_parent().get_child(button.get_index() - 1)
+			has_refresh = previous is Label and previous.text == "刷新拘束读取状态"
+	_check(not has_set and has_refresh, "refresh label directly precedes refresh without built-in set")
+	var badges: Array = ui.find_children("*", "Label", true, false).filter(func(label): return label.text == "0.05fix")
+	_check(badges.size() == 1 and badges[0].tooltip_text.is_empty(), "version badge follows official config/version without exposing the update note")
+	_check(ui.find_children("*", "Label", true, false).all(func(label): return label.text != "0.03-fix4"), "stale 0.03-fix4 badge removed")
+
+func _test_trainer_005() -> void:
 	var encounter = actor.get_node("../PatrolEncounter")
 	var processing: bool = encounter.is_physics_processing()
-	trainer._set_row(6, true)
+	_press("pause")
 	_check(not encounter.is_physics_processing(), "patrol pause stops the field inspection driver")
-	trainer._set_row(6, false)
+	_press("patrol_normal")
 	_check(encounter.is_physics_processing() == processing, "patrol pause restores previous encounter processing")
+	_select_tab("trainer")
+	var controls: Dictionary = trainer.buttons
+	_check(controls.drive.text == "震动过载", "drive button caption")
+	var sage_title: Node = controls.charge.get_parent().get_child(0)
+	_check(sage_title is Label and sage_title.text == "大贤者（下次施法必成功，冷却翻倍）", "sage row explains effect")
+	for pair in [["stamina","exhaust"],["steady","fall"],["low","full"],["zero","peak"],["charge","sage"],["pause","disable"],["alert_min","alert_max"],["lock","reinforce"]]:
+		_check(controls[pair[0]].get_parent() == controls[pair[1]].get_parent(), "same line: " + str(pair))
+	_check(controls.doors.text == "解锁所有门柜" and controls.box.text == "传送到最近箱柜" and controls.guard.text == "引来最近守卫" and controls.custody.text == "强制被收押", "four renamed actions")
+	_check(controls.low.text == "极低（一秒脱缚）" and controls.full.text == "拉满" and trainer.wear.text.contains("原值"), "original wear is the default without a third button")
 	_pick_wear("eyes", 0)
 	var mask = actor.body.binding_at(&"eyes")
 	mask.durability *= 0.5
+	mask.slip_durability *= 0.75
 	var original: float = mask.durability
-	trainer._set_row(19, true)
-	_check(mask.durability > 0.0 and mask.durability <= 1.0, "quick release keeps positive wear")
+	var slip: float = mask.slip_durability
+	_press("low")
+	_check(mask.durability == 0.01 and mask.slip_durability == 0.01, "quick release sets both tracks to 0.01")
 	_pick_wear("tape", 0)
-	trainer._apply(19, false)
+	trainer.evaluate()
 	var tape = actor.body.binding_at(Binding.TAPE_HANDS[0])
 	if tape == null: tape = actor.body.binding_at(Binding.TAPE_OUTER)
-	_check(tape != null and tape.durability > 0.0 and tape.slip_durability == 0.0, "new single-track tape retains valid durability")
-	trainer._set_row(30, true)
-	_check(mask.durability == mask.max_durability, "full durability replaces quick release")
-	trainer._set_row(30, false)
-	_check(mask.durability == original and tape != null and tape.durability == tape.max_durability, "durability toggles restore original and newly fitted pieces")
+	_check(tape != null and tape.durability == 0.01 and tape.slip_durability == 0.0, "new single-track tape retains valid durability")
+	_press("full")
+	_check(mask.durability == mask.max_durability and mask.slip_durability == mask.slip_max_durability, "full durability replaces quick release")
+	_press("full")
+	_check(mask.durability == original and mask.slip_durability == slip and tape != null and tape.durability == tape.max_durability, "durability toggles restore original and newly fitted pieces")
+	var cap: float = mask.max_durability
+	var gain: float = mask.initial_for(Binding.Method.STRUGGLE) * 0.2
+	_press("reinforce")
+	trainer.evaluate()
+	_check(mask.has_lock and is_equal_approx(mask.max_durability, cap + gain) and is_equal_approx(mask.durability, original + gain), "one reinforcement adds 20 percent and locks")
+	_press("unlock")
+	_press("lock")
+	_check(mask.has_lock, "lock applies immediately")
+	_press("unlock")
+	trainer.evaluate()
+	_check(not mask.has_lock and is_equal_approx(mask.max_durability, cap + gain), "lock and reinforcement never repeat")
 	_clear_body(actor.body)
+	var cuff := Binding.new(Binding.Kind.HANDCUFFS)
+	actor.body.commit_binding(&"wrist", cuff)
+	cuff.has_lock = true
+	var cuff_hp: float = cuff.durability
+	_press("unlock")
+	_check(not cuff.has_lock and actor.body.binding_at(&"wrist") == cuff and cuff.durability == cuff_hp, "unlock preserves handcuffs and wear")
+	_press("strip")
+	_pick_wear("eyes", 0)
+	trainer.evaluate()
+	_check(actor.body.is_worn(&"eyes"), "strip does not repeat")
+	_press("auto")
+	_press("strip")
+	_pick_wear("eyes", 0)
+	trainer.evaluate()
+	_check(not actor.body.is_worn(&"eyes") and trainer.active.has("auto"), "strip leaves automatic removal running")
+	_press("auto")
 	var points: Vector3i = actor.build.points
-	trainer._set_points(actor, Vector3i(points.x, points.y, 0))
+	trainer.set_points(Vector3i(points.x, points.y, 0))
 	var changes := [0]
 	var count_change := func(): changes[0] += 1
 	actor.inventory.changed.connect(count_change)
-	trainer._set_row(3, true)
-	trainer._apply(3, false)
-	trainer._set_row(3, false)
+	_press("stats")
+	trainer.evaluate()
+	_press("stats")
 	actor.inventory.changed.disconnect(count_change)
 	_check(changes[0] == 2, "backpack refreshes only when crossing magic 5 on and off")
-	trainer._set_points(actor, points)
+	trainer.set_points(points)
+	_test_delayed()
+	_test_sage()
+
+func _test_delayed() -> void:
+	var pleasure = actor.pleasure
+	var before: float = pleasure.value
+	pleasure.value = 21.0
+	var events := [0]
+	var count := func(_amount): events[0] += 1
+	pleasure.value_changed.connect(count)
+	_select_tab("trainer")
+	for id in ["zero", "peak"]:
+		_press(id)
+		_check(trainer.pending == id and trainer.summary.text.contains(trainer.buttons[id].text), "first press queues " + id)
+		_press(id)
+		_check(trainer.pending == "" and trainer.summary.text.begins_with("持续 "), "second press cancels " + id)
+		_press(id)
+		_check(trainer.pending == id, "third press queues again: " + id)
+		_press(id)
+	toggle()
+	_check(not ui.visible and pleasure.value == 21.0 and events[0] == 0, "closing after cancellation leaves pleasure unchanged")
+	toggle()
+	_select_tab("trainer")
+	_press("zero")
+	_press("peak")
+	_select_tab("workshop")
+	_press("zero")
+	_check(pleasure.value == 21.0 and trainer.pending == "peak" and events[0] == 0, "tab switch does not commit queued commands")
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.keycode = KEY_ESCAPE
+	_input(key)
+	_check(not ui.visible and pleasure.value == pleasure.maximum and events[0] == 1 and trainer.pending == "", "Esc applies only the final peak once")
+	_press("zero")
+	_check(trainer.pending == "", "closed panel cannot queue another action")
+	toggle()
+	_select_tab("trainer")
+	_press("peak")
+	_press("zero")
+	key.keycode = KEY_F8
+	_input(key)
+	_check(not ui.visible and pleasure.value == 0.0 and events[0] == 2, "F8 applies only the final zero once")
+	toggle()
+	pleasure.value_changed.disconnect(count)
+	pleasure.value = before
+
+func _test_sage() -> void:
+	var before: bool = actor.sage_ready
+	actor.sage_ready = false
+	_press("charge")
+	var rev: int = actor.cooldown_revision
+	_press("charge")
+	_check(actor.sage_ready and actor.cooldown_revision == rev, "sage single grants only one layer")
+	actor.sage_ready = false
+	trainer.evaluate()
+	_check(not actor.sage_ready, "single does not replenish")
+	_press("sage")
+	_check(actor.sage_ready, "continuous sage grants immediately")
+	actor.sage_ready = false
+	trainer._after_spell(null, 0, 0)
+	_check(actor.sage_ready, "cast completion refills before the next timer")
+	actor.sage_ready = false
+	trainer.evaluate()
+	_press("sage")
+	_check(actor.sage_ready, "turning off leaves the current sage charge")
+	actor.sage_ready = false
+	trainer._after_spell(null, 0, 0)
+	trainer.evaluate()
+	_check(not actor.sage_ready, "sage stays consumed after switch off")
+	actor.sage_ready = before
+
+func _test_coins() -> void:
+	const Progress = preload("res://player/escape_progress.gd")
+	const Slots = preload("res://factory/save_slots.gd")
+	var run = actor.build.progress
+	var session = Progress.Session.current
+	_check(run != null and run.slot == Progress.active_slot and run._ledger.session == session, "coin card targets the active run")
+	_check(session != null and Slots.read(session.number).has("data"), "active slot resolves to a readable save")
+	var start: int = run.archive.coins
+	_check(trainer.buttons.coins.text == "+100" and trainer.buttons["empty"].text == "清空", "coin controls expose +100 and clear")
+	for amount in [start + 100, start + 200, 0]:
+		_press("empty" if amount == 0 else "coins")
+		_check(run.archive.coins == amount and session.files.progress.escape.archive.coins == amount and Progress.new(run.slot).archive.coins == amount, "coins persisted to owning session: %d" % amount)
+	_check(run.workshop_coins(start) and session.files.progress.escape.archive.coins == start and not run._ledger.locked(), "restore wallet through checked session")
+
+func _test_encounter() -> void:
+	var e = actor.get_node("../PatrolEncounter")
+	_press("alert_max")
+	_check(e.alert.value == 100, "max alert lock")
+	e.change_alert(-20, true)
+	trainer.evaluate()
+	_check(e.alert.value == 100, "max lock replenishes")
+	_check(e._reserve.size() >= 2, "max alert produces the two reserve elites")
+	if e._reserve.size() >= 2:
+		var cargo := [e._reserve[0].cargo.size(), e._reserve[1].cargo.size()]
+		_press("cards")
+		_check(e._reserve[0].cargo.size() == cargo[0] + 1 and e._reserve[1].cargo.size() == cargo[1] + 1, "vault cards go to reserve patrols")
+	_press("clear_alert")
+	_check(e.alert.value == 0 and not trainer.active.has("alert_max"), "one-shot zero cancels max lock and crosses the 70 floor")
+	e.change_alert(4)
+	trainer.evaluate()
+	_check(e.alert.value == 4, "normal alert remains free")
+	_press("clear_alert")
+	_check(e.alert.value == 0, "normal single clear")
+	_press("alert_min")
+	_press("alarm")
+	_check(e.alert.value == 100 and trainer.active.has("alert_min"), "alarm still delivers all 100 points under zero lock")
+	_press("clear_alert")
+	_check(e.alert.value == 100, "single clear is inert under zero lock")
+	trainer.evaluate()
+	_check(e.alert.value == 0, "zero lock resumes next tick")
+	_press("alert_normal")
+	var destroyed_before: int = e.destroyed
+	_press("iron")
+	if not e.iron_unit: e._create_unit(e.Patrol.Kind.BOX, true)
+	var boss = e.iron_unit
+	var hp: int = boss.health
+	trainer.evaluate()
+	_check(boss.overheat > 0 and boss.down_left > 0 and boss.health == hp, "iron acquired after awakening")
+	boss.down_left = 0.2
+	trainer.evaluate()
+	_check(boss.down_left > 1.0 and not boss.deploy_pending, "iron remains overheated")
+	var gun = e.turrets[0]
+	var gun_hp: int = gun.health
+	var running: bool = gun.is_physics_processing()
+	_press("turrets")
+	_check(not gun.is_physics_processing(), "fixed turret frozen")
+	_press("iron")
+	_check(boss.overheat == 0 and boss.down_left == 0 and boss.health == hp, "iron recovers independently")
+	e.deploy_iron_turret(actor.global_position + Vector2(40, 0))
+	var added = e.iron_mounts.back()
+	trainer.evaluate()
+	_check(not added.is_physics_processing() and gun.health == gun_hp and e.destroyed == destroyed_before and e.alert.value == 0, "new mount frozen without damage, defeat or alert")
+	_press("turrets")
+	_check(added.is_physics_processing() and gun.is_physics_processing() == running, "both turret types recover")
+	_press("doors")
+	var fixtures_unlocked := true
+	for fixture in actor.get_parent().openables:
+		if fixture.has_lock or fixture.starts_locked: fixtures_unlocked = false
+	_check(fixtures_unlocked, "door and cabinet lock flags cleared")
+	_press("doors")
+	_press("pause")
+	_check(boss.is_physics_processing() and gun.is_physics_processing() == running, "patrol pause excludes iron and turrets")
+	_press("disable")
+	trainer.evaluate()
+	var first: int = e.destroyed
+	var alert_after: int = e.alert.value
+	trainer.evaluate()
+	_check(first > destroyed_before and e.destroyed == first and e.alert.value == alert_after and boss.health == hp and gun.health == gun_hp and added.health > 0, "ordinary patrols disabled once, machines excluded")
+	var fresh = e._create_unit(e.Patrol.Kind.DRONE)
+	trainer.evaluate()
+	var after: int = e.destroyed
+	trainer.evaluate()
+	_check(fresh.health == 0 and after == first + 1 and e.destroyed == after, "new patrol disabled exactly once")
+	_press("patrol_normal")
+	# Simulate a player destroying a frozen mount and defeating overheated Iron.
+	_press("turrets")
+	added.take_hit(added.health, false)
+	_press("turrets")
+	_check(added.health == 0 and not added.is_physics_processing(), "turret switch cannot revive a wreck")
+	_press("iron")
+	boss.take_hit(boss.health, false)
+	_press("iron")
+	_check(boss.health == 0, "iron switch cannot revive a defeated boss")
 
 func _run_selftest() -> void:
 	_st_pass = 0
@@ -580,7 +846,7 @@ func _run_selftest() -> void:
 		toggle()
 		for _fit_frame in range(7):
 			await get_tree().process_frame
-	_st("== Moonlight console selftest ==")
+	_st("== F8 console selftest ==")
 	_st("save=" + ProjectSettings.globalize_path(STATE_PATH) + " mode=%d tab=%s actor=%s" % [mode, _tab, str(actor != null)])
 	_state_loaded = true
 	# Baseline catalog checks assume the external K9 community mod is off; the
@@ -591,7 +857,8 @@ func _run_selftest() -> void:
 	_check(rows.size() == 35 and rows.has("k9_front") and rows.has("k9_hind") and rows.has("k9_tail"), "catalog keeps our 32 logical rows plus 3 K9 rows")
 	_check(not rows["k9_front"]["line"].visible and not rows["k9_hind"]["line"].visible and not rows["k9_tail"]["line"].visible and _search_label.text == "32 / 32" and _cat_buttons["all"].text == "全部(32)", "K9 rows are hidden, uncounted and absent from search while the K9 community mod is off")
 	_check(mode == MODE_REAL and mode_picker.selected == 0, "fresh config defaults to real workshop mode")
-	_check(is_instance_valid(trainer) and trainer.ROWS.size() == 31 and trainer.ON.size() == 31, "Moonlight trainer loaded 31 rows")
+	_check(is_instance_valid(trainer) and trainer.active.is_empty() and not trainer.buttons.has("keys") and not ("hotkeys" in trainer) and not trainer.get_script().get_script_constant_map().has("SHORTCUTS"), "hotkey toggle, shortcuts and hotkey state removed; switches initially off")
+	_check(ui.name == "ConsolePanel" and ui.find_child("ConsoleClose", true, false).tooltip_text == "关闭控制台（Esc）" and ui.find_children("*","Label",true,false).any(func(label): return label.text == "✦ 控制台"), "console title and close hint")
 
 	# ---- catalog: our complete, non-fragmented rows --------------------------
 	_check(not rows.has("shoulder_left") and not rows.has("shoulder_right") and not rows.has("rope_shoulder_left") and not rows.has("rope_shoulder_right") and not rows.has("wrist_rope") and not rows.has("tape_left") and not rows.has("tape_right"), "no fragmented shoulder/rope/wrist/tape rows from the 41-slot table")
@@ -618,17 +885,18 @@ func _run_selftest() -> void:
 			aligned = false
 	_check(aligned, "every row exposes its full catalog instead of dynamically hiding types")
 	_check(_tab_buttons.has("trainer") and _tab_buttons.has("workshop") and _ui_pages.has("trainer") and _ui_pages.has("workshop"), "trainer and workshop are real separate tabs")
-	# ---- new mobile-friendly Moonlight UI structure --------------------------
+	# ---- new mobile-friendly F8 UI structure --------------------------
 	_check(open_button == null, "old floating HUD console button was removed")
-	var entry_nodes = get_tree().root.find_children("MoonlightWorkshop", "Button", true, false)
+	var entry_nodes = get_tree().root.find_children("ConsoleEntry", "Button", true, false)
 	var marker_nodes = get_tree().root.find_children("MapMarker", "Button", true, false)
 	var entry_ok: bool = entry_nodes.size() == 1 and marker_nodes.size() >= 1
 	if entry_ok:
 		var eb: Button = entry_nodes[0]
-		entry_ok = ("月光工坊" in eb.text) and eb.get_parent() == marker_nodes[0].get_parent() and eb.get_index() == marker_nodes[0].get_index() + 1
-	_check(entry_ok, "Moonlight entry sits directly below the 初版小人 selector in the pause menu")
+		entry_ok = (eb.text == "✦ 控制台（F8）") and eb.get_parent() == marker_nodes[0].get_parent() and eb.get_index() == marker_nodes[0].get_index() + 1
+	_check(entry_ok, "F8 entry sits directly below the 初版小人 selector in the pause menu")
 	_check(panel != null and panel.size.x <= 1240.5 and panel.size.y <= 780.5 and panel.size.y >= 600.0, "new panel fits the 1440x900 design viewport (max 1240x780)")
 	_check(_mode_buttons.has("real") and _mode_buttons.has("pure") and _cat_buttons.size() == 5, "segmented workshop-layer buttons and five category pills exist")
+	_test_console_layout()
 	_check(_mode_box.visible == false and _tab == "trainer", "workshop-layer buttons stay hidden on the trainer tab")
 	_select_tab("workshop")
 	_check(_mode_box.visible and _tab == "workshop", "workshop tab reveals the layer controls")
@@ -836,6 +1104,7 @@ func _run_selftest() -> void:
 	_pick_wear("upper", 4)
 	_pick_wear("eyes", 0)
 	var real_keep_sig := _sig(actor.body)
+	_select_category("all")
 	_on_clear_all()
 	_check(cosmetic._worn.is_empty() and actor.view_body() == actor.body, "pure 解除当前层 clears the twin only")
 	_check(_sig(actor.body) == real_keep_sig and actor.body.is_worn(&"mouth") and actor.body.is_worn(&"neck"), "pure 解除当前层 leaves real gameplay restraints untouched")
@@ -867,79 +1136,71 @@ func _run_selftest() -> void:
 	_test_catalog_005()
 	_test_k9_shield()
 	_test_k9_workshop()
-	_test_trainer_004()
+	_test_trainer_005()
 
 	# ---- trainer (real-body only, reversible basics) -------------------------
 	_select_tab("trainer")
 	_check(_trainer_page.visible and not _workshop_page.visible, "trainer tab switch works")
 	var p = actor
 	p.speed = 64.0
-	trainer._set_row(4, true)
-	_check(trainer.ROW_UI.size() == 31 and trainer.EXTRA_UI.size() == 3 and trainer.btn_hot != null, "trainer rebuilt with 31 row cards, 3 extra cards and a hotkey button")
-	_check(trainer.ROW_UI[4]["action"].text == "关闭" and trainer.ROW_UI[4]["dot"].text == "●", "trainer card reflects ON with mint dot and pink Close action")
-	_check(absf(float(p.speed) - 160.0) < 0.1, "trainer row 4: speed x2.5 from original 64")
-	trainer._set_row(4, false)
-	_check(trainer.ROW_UI[4]["action"].text == "开启" and trainer.ROW_UI[4]["dot"].text == "○", "trainer card returns to OFF state")
-	_check(absf(float(p.speed) - 64.0) < 0.1, "trainer row 4 off restores original speed")
+	var speed_button: Button = trainer.buttons.speed
+	var idle_style: Color = (speed_button.get_theme_stylebox("normal") as StyleBoxFlat).bg_color
+	_press("speed")
+	_check(trainer.buttons.has_all(["reset","coins","empty","mark","drive"]) and not trainer.buttons.has("keys") and trainer.summary != null, "toolbar and extras built without hotkey toggle")
+	_check(trainer.active.has("speed") and (speed_button.get_theme_stylebox("normal") as StyleBoxFlat).bg_color != idle_style, "enabled speed is highlighted")
+	_check(absf(float(p.speed) - 160.0) < 0.1, "speed x2.5 from original 64")
+	_press("speed")
+	_check(not trainer.active.has("speed") and (speed_button.get_theme_stylebox("normal") as StyleBoxFlat).bg_color == idle_style, "speed style returns to idle")
+	_check(absf(float(p.speed) - 64.0) < 0.1, "speed off restores 64")
 	var old_points = p.build.points
-	trainer._set_row(3, true)
-	_check(p.build.points == Vector3i(20, 20, 20) and p.strength >= 20 and p.dexterity >= 20, "trainer row 3: sets build.points (20,20,20); derived attributes follow")
-	trainer._set_row(3, false)
-	_check(p.build.points == old_points, "trainer row 3 off restores original build.points")
-	trainer._set_row(5, true)
-	_check(float(p.invisible_left) >= 9999.0 and float(p.invisible_cooldown) == 0.0, "trainer row 5: invisibility enabled")
-	trainer._set_row(5, false)
-	_check(float(p.invisible_left) == 0.0, "trainer row 5 off restores invisible_left")
+	var old_storage: int = p.mana_storage_capacity
+	var pocket_count: int = p.inventory.pockets.size()
+	_press("stats")
+	_check(p.build.points == Vector3i(20, 20, 20) and p.strength >= 20 and p.dexterity >= 20, "20 points on all three axes")
+	_check(p.mana_storage_capacity == old_storage and p.inventory.pockets.size() == pocket_count, "stats do not resize storage or pockets")
+	_press("stats")
+	_check(p.build.points == old_points, "restore original build points")
+	_press("invisible")
+	_check(float(p.invisible_left) >= 9999.0 and float(p.invisible_cooldown) == 0.0, "independent invisibility")
+	_press("invisible")
+	_check(float(p.invisible_left) == 0.0, "restore visibility")
 	p.balance.added = 42.0
-	trainer._set_row(9, true)
-	_check(absf(float(p.balance.added)) < 0.001, "trainer row 9: balance accumulation cleared")
-	trainer._set_row(9, false)
-	p.pleasure.value = 33.0
-	trainer._set_row(8, true)
-	_check(absf(float(p.pleasure.value)) < 0.001, "trainer row 8: pleasure zero")
-	trainer._set_row(8, false)
+	_press("steady")
+	_check(is_zero_approx(p.balance.added), "balance accumulation cleared")
+	_press("fall")
+	_check(not trainer.active.has("steady") and p.posture != p.Posture.STANDING, "immediate fall cancels steady")
+	_press("steady")
+	_check(not trainer.active.has("fall") and trainer.active.has("steady"), "steady has no pending fall")
+	_press("steady")
+	_press("stamina")
+	_press("exhaust")
+	_check(p.stamina == 0 and p.exhausted and not trainer.active.has("stamina"), "exhaust cancels infinite stamina")
+	_press("stamina")
+	_check(p.stamina == p.stamina_limit and not p.exhausted and not trainer.active.has("exhaust"), "infinite stamina reverses exhaustion")
+	_press("stamina")
 	p.being_escorted = true
 	p.restraint_moving = true
 	p.restraint_controls = true
-	trainer._set_row(16, true)
-	_check(not p.being_escorted and not p.restraint_moving and not p.restraint_controls, "trainer row 16: clears escort flags on 0.03-fix4")
-	trainer._set_row(16, false)
-	trainer._set_row(29, true)
-	_check(p.restraint_controls == true, "trainer row 29: input lock enabled (restraint_controls)")
-	trainer._set_row(29, false)
-	_check(p.restraint_controls == false, "trainer row 29 off restores input lock")
-	# extras: mark and overdrive use our 0.03-fix4 native APIs
-	var ple = p.pleasure
-	var mark_before := float(ple.mark_left)
-	trainer._set_mark(true)
-	_check(float(ple.mark_left) >= 599.0, "trainer extra: mark applied for 600 seconds")
-	trainer._set_mark(false)
-	_check(absf(float(ple.mark_left) - mark_before) < 0.001, "trainer extra: mark off restores original duration")
-	trainer._set_overdrive(true)
-	_check(float(p.overdrive_left) >= 59.0, "trainer extra: overdrive starts")
-	trainer._set_overdrive(false)
-	_check(float(p.overdrive_left) == 0.0, "trainer extra: overdrive off clears timer")
-	var coin_slot: int = trainer._live_slot()
-	var coin_path: String = trainer._coins_cfg_path(coin_slot)
-	_check(coin_slot == TrainerScript.Progress.active_slot and coin_path == TrainerScript.Slots.path(TrainerScript.Progress.Session.current.number) and trainer._read_cfg_coins(coin_path) is int, "trainer coin helpers resolve the active slot save path")
-	# 抽奖币：单次 +100（不再是 99999 的开关），可清空为 0；内存档（结算源）与存档文件都要改。跑完还原
-	var coins_before: int = trainer._read_cfg_coins(coin_path)
-	var coin_run = trainer._run_progress()
-	var live_before: int = -1
-	if coin_run != null:
-		var live_ar: Dictionary = coin_run.get("archive")
-		live_before = int(live_ar["coins"])
-	_check(coin_run != null, "trainer coin card can see the in-run progress (player.build.progress)")
-	_check(trainer.EXTRA_UI.has("coins") and str(trainer.EXTRA_UI["coins"]["action"].text) == "+100" and str(trainer.EXTRA_UI["coins"]["clear"].text) == "清空", "trainer coin card exposes +100 and clear buttons")
-	trainer._coins_change(100, false)
-	_check(trainer._read_cfg_coins(coin_path) == coins_before + 100 and coin_run != null and int(coin_run.get("archive")["coins"]) == live_before + 100, "trainer coin card: one press adds 100 to both save file and in-run progress (not 99999)")
-	trainer._coins_change(100, false)
-	_check(trainer._read_cfg_coins(coin_path) == coins_before + 200 and coin_run != null and int(coin_run.get("archive")["coins"]) == live_before + 200, "trainer coin card: repeated presses stack +100 each")
-	trainer._coins_change(0, true)
-	_check(trainer._read_cfg_coins(coin_path) == 0 and coin_run != null and int(coin_run.get("archive")["coins"]) == 0, "trainer coin card: clear resets coins to 0 (in-run progress and save file)")
-	trainer._coins_change(live_before, false)
-	_check(coin_run.archive.coins == live_before and trainer._read_cfg_coins(coin_path) == coins_before and not coin_run._ledger.locked(), "restore wallet through checked session")
-	trainer._all(false)
+	_press("release")
+	_check(not p.being_escorted and not p.restraint_moving and not p.restraint_controls, "release escort clears flags")
+	_press("release")
+	_press("immobile")
+	_check(p.restraint_controls, "input lock enabled")
+	p.restraint_moving = true
+	_press("immobile")
+	_check(not p.restraint_controls and not p.restraint_moving, "input lock clears both flags on release")
+	var mark_before: float = p.pleasure.mark_left
+	_press("mark")
+	_check(p.pleasure.mark_left >= 599.0, "mark applied for 600 seconds")
+	_press("mark")
+	_check(is_equal_approx(p.pleasure.mark_left, mark_before), "mark off restores duration")
+	_press("drive")
+	_check(p.overdrive_left >= 59.0, "overdrive starts")
+	_press("drive")
+	_check(p.overdrive_left == 0.0, "overdrive off clears timer")
+	_test_coins()
+	_press("reset")
+	_check(trainer.active.is_empty(), "all switches stopped")
 
 	# ---- old v3 cosmetic configs migrate in place ----------------------------
 	# v3 mode 0/1 = appearance rules -> our slot-level pure mode; v3 mode 2 = real.
@@ -980,6 +1241,7 @@ func _run_selftest() -> void:
 	_check(ok_v3r and mode == MODE_REAL and mode_picker.selected == 0 and uses_real_body(), "v3 real config (mode 2) stays real workshop mode")
 	_check(_sig(cosmetic) == v3_sig and actor.view_body() == actor.body and actor.body.cosmetic_block_source == null, "migrated real mode rebuilds the hidden twin but installs no slot shield")
 
+	_test_encounter()
 	Options.k9_enabled = k9_setting_before
 	_apply_filter()
 	_st("SUMMARY pass=%d fail=%d" % [_st_pass, _st_fail])

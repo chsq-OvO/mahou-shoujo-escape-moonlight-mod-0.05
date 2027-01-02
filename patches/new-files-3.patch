@@ -1,12 +1,12 @@
 diff --git a/factory/cosmetic_restraints.gd b/factory/cosmetic_restraints.gd
 new file mode 100644
-index 0000000..b2b98e7
+index 0000000..675f974
 --- /dev/null
 +++ b/factory/cosmetic_restraints.gd
-@@ -0,0 +1,2362 @@
+@@ -0,0 +1,2321 @@
 +extends Node
 +
-+# 控制台（F8）—— 月光工坊式双页：★ 修改器 / 拘束工坊
++# 控制台（F8）—— 双页：★ 修改器 / 拘束工坊
 +# 交互结构参考巧琳的 gfactory_online04（页签、单槽操作、搜索、预设、批量），
 +# 但工坊的完整目录、可用性判断、状态机与固定目录仍用我们自己的实现。
 +# 工坊作用层：
@@ -32,7 +32,6 @@ index 0000000..b2b98e7
 +const K9Actions := preload("res://mods/k9/actions.gd")
 +const Options := preload("res://factory/display_options.gd")
 +const Upper := Binding.Upper
-+const ConsoleUtil := preload("res://factory/moonlight_console/console_util.gd")
 +const TrainerScript := preload("res://factory/moonlight_console/trainer.gd")
 +const ROPE_COLORS := ["浅棕", "红色", "蓝色"]
 +const UiFont := preload("res://factory/art/fonts/body.otf")
@@ -106,7 +105,6 @@ index 0000000..b2b98e7
 +var _paused_by_panel := false
 +var _state_loaded := false
 +var _restoring := false
-+var util
 +var trainer: Node
 +var active := true
 +var _ui_pages: Dictionary = {}
@@ -138,7 +136,6 @@ index 0000000..b2b98e7
 +	actor = get_parent()
 +	cosmetic = actor.cosmetic_body
 +	mode = MODE_PURE if PURE_ONLY else MODE_REAL
-+	util = ConsoleUtil.new(self, actor)
 +	_build()
 +	# The saved look is shared by every run and both save slots.
 +	var restored := _load_state()
@@ -158,37 +155,13 @@ index 0000000..b2b98e7
 +		if status:
 +			_update_status("已恢复上次保存的工坊外观（跨对局）")
 +
-+# ---------------------------------------------------------------- host API
-+# The ported trainer talks to a small ModForge-like api facade. Here it is the
-+# console host itself; it is native 0.03-fix4 code, not the ModForge loader.
-+
 +func log(text: String) -> void:
-+	print("[月光工坊] ", text)
++	print("[控制台] ", text)
 +
 +func notify(text: String) -> void:
 +	_panel_message = str(text)
 +	if status != null and is_instance_valid(status):
 +		_update_status(_panel_message)
-+
-+func online():
-+	return null
-+
-+func _nodes_with_script(suffix: String) -> Array:
-+	var out := []
-+	if get_tree() == null:
-+		return out
-+	for node in get_tree().root.find_children("*", "", true, false):
-+		var sc = node.get_script()
-+		if sc != null and str(sc.resource_path).ends_with(suffix):
-+			out.append(node)
-+	return out
-+
-+func find_all(suffix: String) -> Array:
-+	return _nodes_with_script(suffix)
-+
-+func find_one(suffix: String):
-+	var all := _nodes_with_script(suffix)
-+	return all[0] if not all.is_empty() else null
 +
 +const DATA_DIR := "user://moonlight_console"
 +
@@ -200,7 +173,7 @@ index 0000000..b2b98e7
 +	var path := _data_path(key)
 +	var f := FileAccess.open(path, FileAccess.WRITE)
 +	if f == null:
-+		push_warning("月光工坊控制台：无法写入 %s" % path)
++		push_warning("控制台：无法写入 %s" % path)
 +		return
 +	f.store_string(JSON.stringify(data, "\t"))
 +	f.close()
@@ -432,10 +405,7 @@ index 0000000..b2b98e7
 +	b.set("block_new_bindings", false)
 +	# Pure-appearance K9 also forbids the real body's full-body suit (K9 rule).
 +	b.set("k9_block_source", cosmetic if (mode == MODE_PURE and Options.k9_enabled) else null)
-+	if util != null:
-+		util.set_pure_mode(mode == MODE_PURE)
-+	else:
-+		b.set("cosmetic_block_source", cosmetic if mode == MODE_PURE else null)
++	b.set("cosmetic_block_source", cosmetic if mode == MODE_PURE else null)
 +
 +func _sync_real_block() -> void:
 +	# Name kept for internal callers from the previous console; semantics are now
@@ -538,7 +508,7 @@ index 0000000..b2b98e7
 +	layer.layer = 80
 +	add_child(layer)
 +	ui = Control.new()
-+	ui.name = "MoonlightPanel"
++	ui.name = "ConsolePanel"
 +	ui.visible = false
 +	ui.mouse_filter = Control.MOUSE_FILTER_STOP
 +	var theme := Theme.new()
@@ -571,7 +541,7 @@ index 0000000..b2b98e7
 +
 +	var margin := MarginContainer.new()
 +	margin.add_theme_constant_override("margin_left", 26)
-+	margin.add_theme_constant_override("margin_right", 26)
++	margin.add_theme_constant_override("margin_right", 14)
 +	margin.add_theme_constant_override("margin_top", 18)
 +	margin.add_theme_constant_override("margin_bottom", 18)
 +	panel.add_child(margin)
@@ -584,14 +554,15 @@ index 0000000..b2b98e7
 +	head.add_theme_constant_override("separation", 10)
 +	page.add_child(head)
 +	var title := Label.new()
-+	title.text = "✦ 月光工坊"
++	title.text = "✦ 控制台"
 +	title.add_theme_font_override("font", UiFont)
 +	title.add_theme_font_size_override("font_size", 30)
 +	title.add_theme_color_override("font_color", COL_GOLD)
 +	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 +	head.add_child(title)
 +	var version := Label.new()
-+	version.text = "0.03-fix4"
++	# 与官方源码版本一致（project.godot 的 config/version）；每次官版更新这里都跟着换。
++	version.text = "0.05fix"
 +	style_pill(version, Color("#183b43"), Color("#2d6971"), Color("#7ee7d5"), 14, 10, 10, 4)
 +	head.add_child(version)
 +	var connected := Label.new()
@@ -602,15 +573,15 @@ index 0000000..b2b98e7
 +	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 +	head.add_child(spacer)
 +	var hint := Label.new()
-+	hint.text = ("暂停菜单 → 月光工坊 · Esc 收起" if OS.has_feature("android") else "F8 开关 · Esc 收起")
++	hint.text = ("暂停菜单 → 控制台 · Esc 收起" if OS.has_feature("android") else "F8 开关 · Esc 收起")
 +	style_pill(hint, Color("#171d38"), Color("#3c4775"), Color("#d4dcff"), 14, 12, 12, 5)
 +	head.add_child(hint)
 +	var close := _make_button("×", toggle)
-+	close.name = "MoonlightClose"
++	close.name = "ConsoleClose"
 +	close.custom_minimum_size = Vector2(42, 36)
 +	close.add_theme_font_size_override("font_size", 23)
 +	style_button(close, "close")
-+	close.tooltip_text = "关闭月光工坊（Esc）"
++	close.tooltip_text = "关闭控制台（Esc）"
 +	head.add_child(close)
 +
 +	var rule := ColorRect.new()
@@ -682,11 +653,11 @@ index 0000000..b2b98e7
 +	_ui_pages = {"trainer": _trainer_page, "workshop": _workshop_page}
 +
 +	trainer = TrainerScript.new()
-+	trainer.name = "MoonlightTrainer"
++	trainer.name = "ConsoleTrainer"
 +	trainer.process_mode = Node.PROCESS_MODE_ALWAYS
 +	add_child(trainer)
-+	trainer.setup(self, util)
-+	trainer.attach(_trainer_page)
++	trainer.mount(self, _trainer_page)
++	ui.visibility_changed.connect(trainer.panel_visibility_changed)
 +
 +	_build_workshop_page(_workshop_page)
 +	_select_tab("workshop" if PURE_ONLY else "trainer")
@@ -748,23 +719,17 @@ index 0000000..b2b98e7
 +func _build_workshop_page(page: VBoxContainer) -> void:
 +	page.add_theme_constant_override("separation", 8)
 +
-+	# ---------------- top action row: quick built-in set / search / clear actions
++	# ---------------- top action row: refresh / search / clear actions
 +	var bar := HBoxContainer.new()
 +	bar.add_theme_constant_override("separation", 8)
 +	page.add_child(bar)
 +	var quick := Label.new()
-+	quick.text = "快捷套装"
++	quick.text = "刷新拘束读取状态"
 +	quick.add_theme_font_override("font", UiFont)
 +	quick.add_theme_font_size_override("font_size", 15)
 +	quick.add_theme_color_override("font_color", COL_GOLD_SOFT)
 +	quick.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 +	bar.add_child(quick)
-+	var all_btn := _make_button("预设全套", _apply_all)
-+	all_btn.tooltip_text = "全部穿上（预设全套）：先清当前层，再穿入我们内置的整套拘束"
-+	all_btn.custom_minimum_size = Vector2(112, 38)
-+	all_btn.add_theme_font_size_override("font_size", 15)
-+	style_button(all_btn, "pill")
-+	bar.add_child(all_btn)
 +	var refresh_btn := _make_button("刷新", _refresh_from_actor)
 +	refresh_btn.tooltip_text = "重新读取当前作用层的真实穿着状态"
 +	refresh_btn.custom_minimum_size = Vector2(70, 38)
@@ -800,13 +765,13 @@ index 0000000..b2b98e7
 +	bar.add_child(_search_label)
 +
 +	var clear_keep := _make_button("解除当前层", _on_clear_all)
-+	clear_keep.tooltip_text = "只解除当前作用层，并保留腿环；不会清另一层"
++	clear_keep.tooltip_text = "只解除当前层所选分类页的拘束，保留腿环，不影响另一层。选「全部」清当前层全部。K9 任一部件所在页都会卸下整套。"
 +	clear_keep.custom_minimum_size = Vector2(106, 38)
 +	clear_keep.add_theme_font_size_override("font_size", 15)
 +	style_button(clear_keep, "gold")
 +	bar.add_child(clear_keep)
 +	var clear_all := _make_button("全部脱下", _on_clear_target)
-+	clear_all.tooltip_text = "全部脱下（当前层）：把当前作用层脱净，包括腿环；不会清另一层"
++	clear_all.tooltip_text = "把当前作用层全部脱下（保留腿环），不会清另一层。腿环只能在「大腿根」一行单独脱下。"
 +	clear_all.custom_minimum_size = Vector2(90, 38)
 +	clear_all.add_theme_font_size_override("font_size", 15)
 +	style_button(clear_all, "pink_outline")
@@ -848,17 +813,21 @@ index 0000000..b2b98e7
 +	scroll.scroll_deadzone = 8
 +	page.add_child(scroll)
 +	var vsb: VScrollBar = scroll.get_v_scroll_bar()
-+	vsb.custom_minimum_size.x = 10
-+	vsb.add_theme_stylebox_override("scroll", make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 5, 2, 0))
-+	vsb.add_theme_stylebox_override("scroll_focus", make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 5, 2, 0))
-+	vsb.add_theme_stylebox_override("grabber", make_box(Color("#54437f"), Color("#54437f"), 4, 2, 0))
-+	vsb.add_theme_stylebox_override("grabber_highlight", make_box(Color("#8268c0"), Color("#8268c0"), 4, 2, 0))
-+	vsb.add_theme_stylebox_override("grabber_pressed", make_box(Color("#a78ae9"), Color("#a78ae9"), 4, 2, 0))
++	vsb.custom_minimum_size.x = 20
++	vsb.add_theme_stylebox_override("scroll", make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 10, 4, 0))
++	vsb.add_theme_stylebox_override("scroll_focus", make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 10, 4, 0))
++	vsb.add_theme_stylebox_override("grabber", make_box(Color("#54437f"), Color("#54437f"), 8, 4, 0))
++	vsb.add_theme_stylebox_override("grabber_highlight", make_box(Color("#8268c0"), Color("#8268c0"), 8, 4, 0))
++	vsb.add_theme_stylebox_override("grabber_pressed", make_box(Color("#a78ae9"), Color("#a78ae9"), 8, 4, 0))
 +
++	var list_margin := MarginContainer.new()
++	list_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
++	list_margin.add_theme_constant_override("margin_right", 18)
++	scroll.add_child(list_margin)
 +	var list := VBoxContainer.new()
 +	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 +	list.add_theme_constant_override("separation", 8)
-+	scroll.add_child(list)
++	list_margin.add_child(list)
 +	_grid = GridContainer.new()
 +	_grid.columns = 2
 +	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -908,19 +877,19 @@ index 0000000..b2b98e7
 +		pl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 +		pbox.add_child(pl)
 +		var save_b := _make_button("存", _save_preset.bind(num))
-+		save_b.custom_minimum_size = Vector2(34, 30)
++		save_b.custom_minimum_size = Vector2(51, 30)
 +		save_b.add_theme_font_size_override("font_size", 13)
 +		style_button(save_b, "micro")
 +		save_b.tooltip_text = "保存预设%d（当前作用层的完整穿着和下拉选择）" % n
 +		pbox.add_child(save_b)
 +		var use_b := _make_button("用", _load_preset.bind(num))
-+		use_b.custom_minimum_size = Vector2(34, 30)
++		use_b.custom_minimum_size = Vector2(51, 30)
 +		use_b.add_theme_font_size_override("font_size", 13)
 +		style_button(use_b, "micro")
 +		use_b.tooltip_text = "读取预设%d到当前作用层" % n
 +		pbox.add_child(use_b)
 +		var del_b := _make_button("删", _delete_preset.bind(num))
-+		del_b.custom_minimum_size = Vector2(34, 30)
++		del_b.custom_minimum_size = Vector2(51, 30)
 +		del_b.add_theme_font_size_override("font_size", 13)
 +		style_button(del_b, "pink_outline")
 +		del_b.tooltip_text = "删除预设%d" % n
@@ -929,10 +898,11 @@ index 0000000..b2b98e7
 +			var sg := Control.new()
 +			sg.custom_minimum_size.x = 7
 +			pbox.add_child(sg)
-+	var pspacer := Control.new()
-+	pspacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-+	pbox.add_child(pspacer)
 +	_preset_hint = Label.new()
++	_preset_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
++	_preset_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
++	_preset_hint.clip_text = true
++	_preset_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 +	_preset_hint.text = "◀ ▶ 选款 · 点名字展开 · 已穿可直接换"
 +	_preset_hint.add_theme_font_override("font", UiFont)
 +	_preset_hint.add_theme_font_size_override("font_size", 13)
@@ -2105,7 +2075,7 @@ index 0000000..b2b98e7
 +	config.set_value("cosmetic", "eggs", state["eggs"])
 +	var err := config.save(STATE_PATH)
 +	if err != OK:
-+		push_warning("Cosmetic restraints: failed to save %s (%s)" % [STATE_PATH, error_string(err)])
++		push_warning("控制台：保存失败 %s (%s)" % [STATE_PATH, error_string(err)])
 +
 +func _restore_order() -> Array[String]:
 +	# A suit goes on before anything it covers; upper rope goes on before the separate chest
@@ -2245,8 +2215,8 @@ index 0000000..b2b98e7
 +	var target = _target_body()
 +	if target == null:
 +		return
-+	_clear_body(target)
-+	_after_change("已清理当前%s层" % ["真实" if mode == MODE_REAL else "外观"])
++	_clear_body(target, CLEAR_PRESERVE)
++	_after_change("已清空当前%s层拘束%s" % ["真实" if mode == MODE_REAL else "外观", "（保留腿环）" if target.wears_garter() else ""])
 +
 +func _refresh_row_selection() -> void:
 +	var target = _target_body()
@@ -2284,51 +2254,40 @@ index 0000000..b2b98e7
 +			target._worn.erase(slot)
 +	target.settle_equipment()
 +
-+func _clear_all() -> void:
-+	# Internal helper for the appearance-only set builder.
-+	_clear_body(cosmetic)
-+
 +func _on_clear_all() -> void:
-+	# Release ONLY the current workshop layer. Pure appearance must never wipe
-+	# real gameplay restraints as a side effect. The thigh garter is whitelisted
-+	# so its two storage slots stay available (same as the previous console).
 +	var target = _target_body()
 +	if target == null:
 +		return
-+	_clear_body(target, CLEAR_PRESERVE)
-+	var kept_garter: bool = target.wears_garter()
-+	_after_change("已解除当前%s层拘束%s" % ["真实" if mode == MODE_REAL else "外观", "（保留腿环）" if kept_garter else ""])
-+
-+func _apply_all() -> void:
-+	var target = _target_body()
-+	if target == null:
-+		return
-+	var real: bool = target == actor.body
-+	var previous_free_kinds: bool = target.free_kinds
-+	if real:
-+		target.free_kinds = true
-+	_clear_body(target)
-+	target.equip_binding(&"mouth", Binding.Kind.HARNESS_GAG, true)
-+	target.equip_binding(&"eyes", Binding.Kind.BLINDFOLD)
-+	target.equip_binding(&"neck", Binding.Kind.COLLAR, false, false, true)
-+	target.equip_binding(&"armbinder", Binding.Kind.REINFORCED_ARMBINDER)
-+	target.equip_binding(&"nipples", Binding.Kind.VIBRATION_RING)
-+	target.equip_binding(&"nipples", Binding.Kind.BELT, false, false, true)
-+	target.equip_binding(&"thigh_root", Binding.Kind.GARTER)
-+	target.equip_binding(&"mid_thigh", Binding.Kind.BELT, false, false, true)
-+	target.equip_binding(&"above_knee", Binding.Kind.ROPE)
-+	target.equip_binding(&"below_knee", Binding.Kind.BELT)
-+	target.equip_binding(&"mid_calf", Binding.Kind.ROPE)
-+	target.equip_binding(&"ankle", Binding.Kind.LEATHER_ANKLE_CUFFS)
-+	target.equip_binding(&"sole", Binding.Kind.FINE_ROPE)
-+	target.equip_binding(&"toes", Binding.Kind.TOE_CUFFS)
-+	target.equip_binding(&"vagina_outer", Binding.Kind.CROTCH_BELT, false, false, true)
-+	target.equip_egg(&"vagina_inner")
-+	target.equip_egg(&"anus_inner")
-+	target.settle_equipment()
-+	if real:
-+		target.free_kinds = previous_free_kinds
-+	_after_change("已穿上全套真实拘束（直接生效）" if real else "已穿上全套外观拘束（纯外观）")
++	var category := _cat if W_CAT_KEYS.has(_cat) else "all"
++	var label := "全部"
++	for entry in W_CATEGORIES:
++		if entry["id"] == category:
++			label = entry["label"]
++			break
++	if category == "all":
++		_clear_body(target, CLEAR_PRESERVE)
++	else:
++		# Clear the category independently of search and card visibility.
++		var keys: Array = W_CAT_KEYS[category]
++		# Remove the linked set before ordinary rows touch shared paw slots.
++		for k9_key in K9_ROW_KEYS:
++			if k9_key in keys:
++				_erase_k9_set(target)
++				break
++		# Arm slots belonging to the torso rope are not standalone arm gear.
++		var upper_slots := []
++		if category == "arms" and target.upper_rope != null:
++			for slot in Upper.slots_for(target.upper_rope.back, target.is_worn(&"armbinder")):
++				upper_slots.append(slot)
++		for key in keys:
++			if _is_k9_row(key) or (key == "thigh_root" and target.wears_garter()):
++				continue
++			var spec: Dictionary = rows[key]["spec"]
++			if spec.get("slot", &"") in upper_slots:
++				continue
++			_erase_row(spec, target)
++		target.settle_equipment()
++	_after_change("已解除当前%s层「%s」页拘束%s" % ["真实" if mode == MODE_REAL else "外观", label, "（保留腿环）" if target.wears_garter() else ""])
 +
 +func _refresh_workshop_summary() -> void:
 +	if _summary_label == null or not is_instance_valid(_summary_label):
@@ -2368,1344 +2327,542 @@ index 0000000..b2b98e7
 +	status.text = text
 diff --git a/factory/moonlight_console/console_util.gd b/factory/moonlight_console/console_util.gd
 new file mode 100644
-index 0000000..bc14c0a
+index 0000000..8dd7839
 --- /dev/null
 +++ b/factory/moonlight_console/console_util.gd
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,176 @@
 +extends RefCounted
-+# Native 0.03-fix4 helper for the ported Moonlight trainer.
-+# The workshop does NOT use this file's option/slot logic: it keeps our own
-+# curated catalog (factory/cosmetic_restraints.gd). Only trainer support lives here.
 +
-+const Binding := preload("res://player/restraint.gd")
++# 0.05fix 关卡操作。每局独立持有已接管的节点，不搜索场景树。
++const PATROL_SCRIPT := "res://factory/patrol.gd"
 +
-+var api
-+var actor: Node = null
-+var pure_mode := false
++var actor
++var paused_units := {}
++var frozen_mounts := {}
++var handled := {}
++var overheated
 +
-+func _init(a, target = null) -> void:
-+	api = a
-+	actor = target
++func _init(player) -> void:
++	actor = player
 +
-+func set_pure_mode(value: bool) -> void:
-+	pure_mode = value
-+	if actor != null and is_instance_valid(actor):
-+		var b = actor.get("body")
-+		if b != null and is_instance_valid(b):
-+			var twin = actor.get("cosmetic_body")
-+			b.set("cosmetic_block_source", twin if pure_mode else null)
++func encounter():
++	return actor.get_node_or_null("../PatrolEncounter")
 +
-+func log(msg) -> void:
-+	if api != null and api.active:
-+		api.log(str(msg))
++func _alive(unit) -> bool:
++	return is_instance_valid(unit) and not unit.is_queued_for_deletion() and unit.health > 0
 +
-+func plog(msg) -> void:
-+	log(msg)
++func _freeze(node, saved: Dictionary) -> void:
++	if not saved.has(node):
++		saved[node] = node.is_physics_processing()
++	node.set_physics_process(false)
 +
-+func notify(msg) -> void:
-+	if api != null and api.active:
-+		api.notify(str(msg))
++func resume(saved: Dictionary) -> void:
++	for node in saved:
++		if is_instance_valid(node) and not node.is_queued_for_deletion():
++			# A wreck stays a wreck. The encounter itself has no health.
++			if node == encounter() or node.health > 0:
++				node.set_physics_process(saved[node])
++	saved.clear()
 +
-+func player():
-+	if actor != null and is_instance_valid(actor):
-+		return actor
-+	var tree = Engine.get_main_loop() as SceneTree
-+	if tree == null:
-+		return null
-+	var scene = tree.current_scene
-+	if scene != null:
-+		var p = scene.get("player")
-+		if p != null and is_instance_valid(p):
-+			return p
-+		var p2 = scene.find_child("Player", true, false)
-+		if p2 != null:
-+			return p2
-+	for node in tree.root.find_children("*", "", true, false):
-+		var sc = node.get_script()
-+		if sc != null and str(sc.resource_path) == "res://player/player.gd":
-+			return node
-+	return null
++func patrols(disable: bool) -> void:
++	var scene = encounter()
++	if not scene: return
++	# 暂停巡查/押送驱动；子节点的物理处理独立，铁男和炮塔仍可运行。
++	if not disable: _freeze(scene, paused_units)
++	for guard in scene.units:
++		if not _alive(guard) or guard.get_script().resource_path != PATROL_SCRIPT: continue
++		if not disable:
++			_freeze(guard, paused_units)
++		elif not handled.has(guard.get_instance_id()):
++			handled[guard.get_instance_id()] = true
++			# take_hit 在血量归零时自行调用 disabled_enemy，且可能同步增派巡逻。
++			guard.take_hit(guard.health, false)
 +
-+func real_body():
-+	var p = player()
-+	if p == null:
-+		return null
-+	var b = p.get("body")
-+	return b if b != null and is_instance_valid(b) else null
++func freeze_turrets() -> void:
++	var scene = encounter()
++	if not scene: return
++	for group in [scene.turrets, scene.iron_mounts]:
++		for gun in group:
++			if _alive(gun): _freeze(gun, frozen_mounts)
 +
-+func body():
-+	# Real body is the default; pure_mode lets generic callers target the twin.
-+	if pure_mode:
-+		var p = player()
-+		if p != null:
-+			var twin = p.get("cosmetic_body")
-+			if twin != null and is_instance_valid(twin):
-+				return twin
-+	return real_body()
++func stop_iron() -> void:
++	var scene = encounter()
++	if not scene or not _alive(scene.iron_unit): return
++	var boss = scene.iron_unit
++	var entering: bool = boss != overheated or boss.down_left <= 0
++	if entering:
++		overheated = boss
++		if scene._carrier == boss: scene.interrupt_custody(boss)
++		boss.special.cancel(boss)
++		boss.release()
++		boss.recoil = Vector2.ZERO
++	boss.shield_left = 0.0
++	boss.deploy_pending = false
++	boss.heat = 0.0
++	boss.overheat = 5.0
++	boss.down_duration = 5.0
++	boss.down_left = 5.0
++	if entering:
++		boss._sync_beam()
++		boss.status_changed.emit()
 +
-+func stage():
-+	var tree = Engine.get_main_loop() as SceneTree
-+	if tree == null:
-+		return null
-+	var sc = tree.current_scene
-+	if sc == null:
-+		return null
-+	var script = sc.get_script()
-+	var sp := str(script.resource_path) if script != null else ""
-+	if sp.ends_with("title_screen.gd"):
-+		return null
-+	return sc
++func resume_iron() -> void:
++	if _alive(overheated):
++		overheated.overheat = 0.0
++		overheated.down_left = 0.0
++		overheated._tilt = 0.0
++		overheated.status_changed.emit()
++	overheated = null
 +
-+func real_worn() -> Dictionary:
-+	var b = real_body()
-+	if b == null:
-+		return {}
-+	var w = b.get("_worn")
-+	return w if w is Dictionary else {}
++func alert_to(target: int) -> void:
++	var scene = encounter()
++	if scene and scene.alert.value != target:
++		scene.change_alert(target - scene.alert.value, true)
 +
-+func real_worn_count() -> int:
-+	return real_worn().size()
++func alarm() -> void:
++	var scene = encounter()
++	if not scene: return
++	scene.trigger_alarm(actor.global_position, 100, "mod")
++	for guard in scene.units:
++		if is_instance_valid(guard) and not guard.is_queued_for_deletion():
++			guard.show_contact(true)
 +
-+func all_off_real() -> int:
-+	# Used by trainer rows 10/11 ("拘束自动脱落" / "强制取下拘束").
-+	var b = real_body()
-+	if b == null:
-+		return 0
-+	var before: int = real_worn_count()
-+	# Keep the original garter installed throughout, including during refresh.
-+	# Erasing a ring or sleeve may move another piece into a previously seen slot.
-+	for pass_i in range(before):
-+		var removed := false
-+		for slot in b._worn.keys():
-+			var item = b.binding_at(slot)
-+			if item == null or item.kind == Binding.Kind.GARTER:
-+				continue
-+			if b.erase_equipment(slot, &"removed"):
-+				removed = true
-+		if not removed:
-+			break
-+	if real_worn_count() != before:
-+		b.settle_equipment()
-+	return maxi(0, before - real_worn_count())
++func release_escort() -> void:
++	var scene = encounter()
++	if scene and scene._carrier: scene.interrupt_custody(scene._carrier)
++	actor.being_escorted = false
++	actor.restraint_moving = false
++	actor.restraint_controls = false
++
++func nearest_guard():
++	var scene = encounter()
++	var nearest = null
++	var best := INF
++	if scene:
++		for guard in scene.units:
++			if not _alive(guard) or guard.get_script().resource_path != PATROL_SCRIPT: continue
++			var distance: float = actor.global_position.distance_squared_to(guard.global_position)
++			if distance < best:
++				nearest = guard
++				best = distance
++	return nearest
++
++func lure_guard() -> void:
++	var guard = nearest_guard()
++	if guard:
++		guard.show_contact(true)
++		guard.begin_chase(true)
++		guard.investigate(actor.global_position)
++
++func exhaust() -> void:
++	actor.stamina = 0.0
++	actor.exhausted = true
++
++func force_custody() -> void:
++	var scene = encounter()
++	if not scene: return
++	exhaust()
++	scene.trigger_alarm(actor.global_position, 100, "mod")
++	scene.damage_player(999)
++	var guard = nearest_guard()
++	if guard:
++		actor.global_position = guard.global_position + Vector2.RIGHT * 12.0
++		guard.show_contact(true)
++
++func issue_cards() -> bool:
++	var scene = encounter()
++	# 官方函数直接索引两名预备精英，低警戒或住宅中可能尚未生成。
++	if not scene or scene._reserve.size() < 2: return false
++	scene._issue_vault_cards()
++	return true
++
++func unlock_doors() -> void:
++	var stage = actor.get_parent()
++	for group in ["openables", "containers"]:
++		var fixtures = stage.get(group)
++		if fixtures == null: continue
++		for fixture in fixtures:
++			if not is_instance_valid(fixture): continue
++			# SearchFixture 的锁在其 door 上，通常也收录于 openables。
++			var door = fixture.get("door") if group == "containers" else fixture
++			if not door: door = fixture
++			if "has_lock" in door: door.has_lock = false
++			if "starts_locked" in door: door.starts_locked = false
++
++func teleport(to_exit: bool) -> void:
++	var stage = actor.get_parent()
++	var point := Vector2.INF
++	if to_exit:
++		var gate = stage.get("exit_gate")
++		if gate: point = gate.to_global(Vector2(0, 18))
++	elif stage.get("containers") != null:
++		var best := INF
++		for box in stage.containers:
++			if not is_instance_valid(box) or not box.door: continue
++			var distance: float = actor.global_position.distance_squared_to(box.global_position)
++			if distance < best:
++				best = distance
++				point = box.to_global(Vector2(0, box.footprint.end.y + 12))
++	if point.is_finite():
++		actor.velocity = Vector2.ZERO
++		actor.global_position = point
++		actor.reset_physics_interpolation()
 diff --git a/factory/moonlight_console/trainer.gd b/factory/moonlight_console/trainer.gd
 new file mode 100644
-index 0000000..567e548
+index 0000000..94256de
 --- /dev/null
 +++ b/factory/moonlight_console/trainer.gd
-@@ -0,0 +1,1216 @@
+@@ -0,0 +1,353 @@
 +extends Node
-+# 风灵月影式修改器（移植自巧琳的 gfactory_online04，适配 0.03-fix4 单机）：
-+# 31 项 · 保持型/单次型 · 热键提示位 · 互斥组自动处理。只改运行时数值，关掉可复原。
-+# 附加：淫纹状态、抽奖币（每次 +100 / 清空）、无限火力（均只作用于本机真实身体/存档）。
 +
++# F8 修改器。按钮发出命令，只有持续效果进入定时更新。
++const Field := preload("res://factory/moonlight_console/console_util.gd")
 +const K9Plus := preload("res://mods/k9/plus.gd")
-+const Progress := preload("res://player/escape_progress.gd")
-+const ROWS := [
-+	{"n": "无限体力", "k": "KP1", "hold": true, "g": ""},
-+	{"n": "无限魔力", "k": "KP2", "hold": true, "g": ""},
-+	{"n": "储存回满", "k": "KP3", "hold": true, "g": ""},
-+	{"n": "属性拉满", "k": "KP4", "hold": true, "g": ""},
-+	{"n": "移动加速×2.5", "k": "KP5", "hold": true, "g": ""},
-+	{"n": "隐身", "k": "KP6", "hold": true, "g": ""},
-+	{"n": "巡逻暂停", "k": "KP7", "hold": true, "g": ""},
-+	{"n": "法术无冷却", "k": "KP8", "hold": true, "g": ""},
-+	{"n": "快感清零", "k": "KP9", "hold": true, "g": ""},
-+	{"n": "不会摔倒", "k": "KP0", "hold": true, "g": "movement"},
-+	{"n": "拘束自动脱落", "k": "KP+", "hold": true, "g": "bind"},
-+	{"n": "强制取下拘束", "k": "KP-", "hold": true, "g": "bind"},
-+	{"n": "警戒清零锁定", "k": "KP*", "hold": true, "g": "alert"},
-+	{"n": "敌人失能", "k": "KP/", "hold": true, "g": ""},
-+	{"n": "秒开所有门柜", "k": "KP.", "hold": true, "g": ""},
-+	{"n": "补门禁卡", "k": "KP回车", "hold": false, "g": ""},
-+	{"n": "解除押送", "k": "Insert", "hold": true, "g": "movement"},
-+	{"n": "传送出口", "k": "Home", "hold": false, "g": ""},
-+	{"n": "传送箱柜", "k": "End", "hold": false, "g": ""},
-+	{"n": "一秒脱缚（极低耐久）", "k": "PgUp", "hold": true, "g": "durability"},
-+	{"n": "立即力竭", "k": "PgDn", "hold": false, "g": ""},
-+	{"n": "快感拉满", "k": "`", "hold": false, "g": ""},
-+	{"n": "立刻摔倒", "k": "F12", "hold": false, "g": ""},
-+	{"n": "警戒拉满", "k": "[", "hold": true, "g": "alert"},
-+	{"n": "全图警报", "k": "]", "hold": false, "g": "alert"},
-+	{"n": "强制收押", "k": "\\", "hold": false, "g": ""},
-+	{"n": "引来拘束盒", "k": "=", "hold": false, "g": ""},
-+	{"n": "加固全身拘束", "k": ",", "hold": true, "g": "bind"},
-+	{"n": "拘束全部上锁", "k": ".", "hold": true, "g": "bind"},
-+	{"n": "锁住行动", "k": ";", "hold": true, "g": "movement"},
-+	{"n": "耐久拉满", "k": "'", "hold": true, "g": "durability"},
-+]
-+
-+const GROUPS := {
-+	"bind": [10, 11, 27, 28],
-+	"durability": [19, 30],
-+	"movement": [29, 9, 16],
-+	"alert": [12, 23, 24],
++const PERIOD := 0.2
++const PARTNERS := {
++	"pause": ["disable"], "disable": ["pause"],
++	"low": ["full"], "full": ["low"],
++	"alert_max": ["alert_min"], "alert_min": ["alert_max"],
++	"steady": ["immobile"], "release": ["immobile"], "immobile": ["steady", "release"]
 +}
++const SWITCHES := [
++	"stamina", "mana", "reserve", "stats", "speed", "invisible", "cooldown",
++	"steady", "release", "immobile", "auto", "low", "full", "doors", "sage",
++	"pause", "disable", "turrets", "iron", "alert_max", "alert_min", "mark", "drive"
++]
++var host
++var player
++var field: Field
++var active := {}
++var buttons := {}
++var pending := ""
++var summary: Label
++var wear: Label
++var notice := ""
++var notice_until := 0
++var elapsed := 0.0
++var originals := {}
 +
-+var api
-+var util
-+var ON: Array = []
-+var CB: Array = []
-+var ROW_UI: Array = []
-+var EXTRA_UI: Dictionary = {}
-+var SV: Dictionary = {}
-+var _paused_nodes := {}
-+var _durability_before := {}
-+var hotkeys := false
-+var note := ""
-+var msg := "待机"
-+var tick_a := 0.0
-+var stat_a := 0.0
-+var _page: VBoxContainer
-+var _rows_grid: GridContainer
-+var _extras_grid: GridContainer
-+var btn_hot: Button
-+var lab_state: Label = null
-+var lab_msg: Label = null
-+var box_hot: CheckBox = null
-+
-+const MARK_SECONDS := 600.0
-+const MARK_MULTIPLIER := 1.5
-+const COINS_STEP := 100
-+const OVERDRIVE_SECONDS := 60.0
-+var on_mark := false
-+var mark_orig := 0.0
-+var mark_recorded := false
-+var coins_writes := 0
-+var box_mark: CheckButton = null
-+var box_overdrive: CheckButton = null
-+var lab_mark: Label = null
-+var lab_coins: Label = null
-+var lab_overdrive: Label = null
-+var on_overdrive := false
-+
-+func setup(a, u) -> void:
-+	api = a
-+	util = u
-+	process_mode = Node.PROCESS_MODE_ALWAYS
-+	for i in ROWS.size():
-+		ON.append(false)
-+
-+func attach(page: VBoxContainer) -> void:
-+	CB.clear()
-+	ROW_UI.clear()
-+	EXTRA_UI.clear()
-+	_page = page
-+	page.add_theme_constant_override("separation", 8)
-+
-+	# Hidden legacy controls: the visible UI uses cards/buttons, but keep these
-+	# instances in sync so old diagnostics and hotkey helpers stay compatible.
-+	box_hot = CheckBox.new()
-+	box_hot.visible = false
-+	box_hot.set_pressed_no_signal(hotkeys)
-+	page.add_child(box_hot)
-+	box_mark = CheckButton.new()
-+	box_mark.visible = false
-+	page.add_child(box_mark)
-+	box_overdrive = CheckButton.new()
-+	box_overdrive.visible = false
-+	page.add_child(box_overdrive)
-+
-+	# ---------------- top action bar
++func mount(panel, page: VBoxContainer) -> void:
++	host = panel
++	player = panel.actor
++	field = Field.new(player)
++	player.spell_cast.connect(_after_spell)
 +	var bar := HBoxContainer.new()
-+	bar.add_theme_constant_override("separation", 8)
 +	page.add_child(bar)
-+	bar.add_child(_btn("全部关闭", func(): _all(false), 108, 38, "pill"))
-+	bar.add_child(_btn("正向预设（前 20 项）", func(): _preset(20), 188, 38, "pill"))
-+	btn_hot = _btn("热键：关", _toggle_hotkeys, 100, 38, "pill")
-+	btn_hot.tooltip_text = "启用数字键盘 / 符号键那套热键（默认关闭，避免和游戏按键抢）"
-+	bar.add_child(btn_hot)
-+	var spacer := Control.new()
-+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-+	bar.add_child(spacer)
-+	var tip := Label.new()
-+	tip.text = "只改当前存档里的本机真实身体"
-+	tip.add_theme_font_size_override("font_size", 14)
-+	tip.add_theme_color_override("font_color", Color("#938caf"))
-+	tip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-+	bar.add_child(tip)
-+
-+	# ---------------- state / recent message card
-+	var info := PanelContainer.new()
-+	info.add_theme_stylebox_override("panel", api.make_box(Color("#17182f"), Color("#3b355c"), 11, 14, 8))
-+	page.add_child(info)
-+	var info_box := VBoxContainer.new()
-+	info_box.add_theme_constant_override("separation", 2)
-+	info.add_child(info_box)
-+	lab_state = Label.new()
-+	lab_state.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-+	lab_state.add_theme_font_size_override("font_size", 15)
-+	lab_state.add_theme_color_override("font_color", Color("#dad4ef"))
-+	info_box.add_child(lab_state)
-+	lab_msg = Label.new()
-+	lab_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-+	lab_msg.add_theme_font_size_override("font_size", 14)
-+	lab_msg.add_theme_color_override("font_color", Color("#ffd88a"))
-+	info_box.add_child(lab_msg)
-+
-+	# ---------------- scrollable contents: extras then the 31-row card grid
++	summary = _label(bar, "")
++	summary.clip_text = true
++	_button(bar, "reset", "全部关闭")
 +	var scroll := ScrollContainer.new()
-+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 +	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
++	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 +	scroll.follow_focus = true
-+	scroll.scroll_deadzone = 8
 +	page.add_child(scroll)
-+	_style_scroll(scroll)
-+	var content := VBoxContainer.new()
-+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-+	content.add_theme_constant_override("separation", 8)
-+	scroll.add_child(content)
-+
-+	var eh := HBoxContainer.new()
-+	eh.add_theme_constant_override("separation", 10)
-+	content.add_child(eh)
-+	var et := Label.new()
-+	et.text = "本地附加"
-+	et.add_theme_font_size_override("font_size", 19)
-+	et.add_theme_color_override("font_color", Color("#ffd88a"))
-+	eh.add_child(et)
-+	var es := Label.new()
-+	es.text = "真实身体 · 开关保持 / 可还原"
-+	es.add_theme_font_size_override("font_size", 14)
-+	es.add_theme_color_override("font_color", Color("#938caf"))
-+	es.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-+	eh.add_child(es)
-+
-+	_extras_grid = GridContainer.new()
-+	_extras_grid.columns = 3
-+	_extras_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-+	_extras_grid.add_theme_constant_override("h_separation", 12)
-+	_extras_grid.add_theme_constant_override("v_separation", 10)
-+	content.add_child(_extras_grid)
-+	lab_mark = Label.new()
-+	_build_extra_card("mark", "淫纹状态", func(): _set_mark(not on_mark), lab_mark)
-+	lab_coins = Label.new()
-+	_build_coin_card("coins", "抽奖币", lab_coins)
-+	lab_overdrive = Label.new()
-+	_build_extra_card("overdrive", "无限火力", func(): _set_overdrive(not on_overdrive), lab_overdrive)
-+
-+	var rh := HBoxContainer.new()
-+	rh.add_theme_constant_override("separation", 10)
-+	content.add_child(rh)
-+	var rt := Label.new()
-+	rt.text = "✦ 修改器 · 31 项"
-+	rt.add_theme_font_size_override("font_size", 19)
-+	rt.add_theme_color_override("font_color", Color("#ffd88a"))
-+	rh.add_child(rt)
-+	var rs := Label.new()
-+	rs.text = "保持型每 0.2 秒维持 · 单次型只触发一次 · 同组互斥项自动关闭"
-+	rs.add_theme_font_size_override("font_size", 14)
-+	rs.add_theme_color_override("font_color", Color("#938caf"))
-+	rs.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-+	rh.add_child(rs)
-+
-+	_rows_grid = GridContainer.new()
-+	_rows_grid.columns = 2
-+	_rows_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-+	_rows_grid.add_theme_constant_override("h_separation", 12)
-+	_rows_grid.add_theme_constant_override("v_separation", 8)
-+	content.add_child(_rows_grid)
-+	for i in ROWS.size():
-+		_add_row_card(i)
-+
-+	page.resized.connect(_on_page_resized)
-+	_on_page_resized.call_deferred()
-+	_refresh()
-+	util.log("[修改器页] attach 完成 rows=" + str(ROWS.size()) + " page_children=" + str(page.get_child_count()))
-+
-+func _btn(text: String, cb: Callable, w := 0, h := 0, variant := "pill") -> Button:
-+	var b := Button.new()
-+	b.text = text
-+	b.custom_minimum_size = Vector2(w, h if h > 0 else 36)
-+	b.add_theme_font_size_override("font_size", 15)
-+	api.style_button(b, variant)
-+	b.pressed.connect(cb)
-+	return b
-+
-+func _group_cn(group_key: String) -> String:
-+	match group_key:
-+		"bind": return "拘束"
-+		"durability": return "耐久"
-+		"movement": return "行动"
-+		"alert": return "警戒"
-+	return group_key
-+
-+func _style_scroll(scroll: ScrollContainer) -> void:
 +	var vsb: VScrollBar = scroll.get_v_scroll_bar()
-+	vsb.custom_minimum_size.x = 10
-+	vsb.add_theme_stylebox_override("scroll", api.make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 5, 2, 0))
-+	vsb.add_theme_stylebox_override("scroll_focus", api.make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 5, 2, 0))
-+	vsb.add_theme_stylebox_override("grabber", api.make_box(Color("#54437f"), Color("#54437f"), 4, 2, 0))
-+	vsb.add_theme_stylebox_override("grabber_highlight", api.make_box(Color("#8268c0"), Color("#8268c0"), 4, 2, 0))
-+	vsb.add_theme_stylebox_override("grabber_pressed", api.make_box(Color("#a78ae9"), Color("#a78ae9"), 4, 2, 0))
-+
-+func _on_page_resized() -> void:
-+	if _page == null or not is_instance_valid(_page):
-+		return
-+	var w: float = _page.size.x
-+	if _rows_grid != null and is_instance_valid(_rows_grid):
-+		_rows_grid.columns = 2 if w >= 780.0 else 1
-+	if _extras_grid != null and is_instance_valid(_extras_grid):
-+		_extras_grid.columns = 3 if w >= 940.0 else 1
-+
-+func _toggle_hotkeys() -> void:
-+	hotkeys = not hotkeys
-+	if box_hot != null and is_instance_valid(box_hot):
-+		box_hot.set_pressed_no_signal(hotkeys)
-+	note = ""
-+	msg = "热键：%s" % ("开启（数字键盘 / 符号键）" if hotkeys else "关闭")
-+	util.log("[修改器] " + msg)
++	vsb.custom_minimum_size.x = 16
++	var list_margin := MarginContainer.new()
++	list_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
++	list_margin.add_theme_constant_override("margin_right", 10)
++	scroll.add_child(list_margin)
++	var list := VBoxContainer.new()
++	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
++	list.add_theme_constant_override("separation", 6)
++	list_margin.add_child(list)
++	_line(list, "体力", {"stamina":"无限体力", "exhaust":"立即力竭"})
++	_line(list, "平衡", {"steady":"不会摔倒", "fall":"立刻摔倒"})
++	_line(list, "快感 · 关闭时执行", {"zero":"快感清零", "peak":"快感拉满"})
++	_line(list, "角色", {"stats":"属性拉满", "speed":"移动加速×2.5", "invisible":"隐身"})
++	_line(list, "魔力", {"mana":"无限魔力", "reserve":"储存回满", "cooldown":"法术无冷却"})
++	var sage_title := _line(list, "大贤者（下次施法必成功，冷却翻倍）", {"charge":"单次", "sage":"持续"})
++	sage_title.clip_text = true
++	sage_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
++	_line(list, "行动", {"release":"解除押送", "immobile":"锁住行动"})
++	_line(list, "拘束", {"auto":"拘束自动脱落", "strip":"强制取下拘束"})
++	wear = _line(list, "拘束耐久", {"low":"极低（一秒脱缚）", "full":"拉满"})
++	_line(list, "加固", {"reinforce":"加固全身拘束", "lock":"拘束全部上锁", "unlock":"解开全部锁"})
++	_line(list, "敌人控制", {"patrol_normal":"常规", "pause":"巡逻暂停", "disable":"敌人失能"})
++	_line(list, "机械", {"iron":"铁男过热停机", "turrets":"停用全部炮塔"})
++	_line(list, "警戒", {"alert_normal":"常规", "alert_max":"拉满锁定", "alert_min":"清零锁定"})
++	_line(list, "警报", {"alarm":"全图警报", "clear_alert":"警戒清零"})
++	_line(list, "守卫", {"guard":"引来最近守卫", "custody":"强制被收押"})
++	_line(list, "门禁", {"doors":"解锁所有门柜", "cards":"补门禁卡"})
++	_line(list, "传送", {"exit":"传送出口", "box":"传送到最近箱柜"})
++	_line(list, "状态", {"mark":"淫纹状态", "drive":"震动过载"})
++	_line(list, "抽奖币", {"coins":"+100", "empty":"清空"})
++	buttons.low.tooltip_text += " · 再点恢复原值"
++	buttons.full.tooltip_text += " · 再点恢复原值"
++	buttons.unlock.tooltip_text = "仅解锁，保留穿戴和耐久"
++	buttons.strip.tooltip_text = "强制取下全部拘束（保留腿环）"
++	buttons.reinforce.tooltip_text = "按初始耐久加固 20%，同时上锁"
++	buttons.charge.tooltip_text = "下次施法不限部位、必定成功、冷却翻倍，已有一层时不叠加"
++	buttons.sage.tooltip_text = "消耗后自动补一层，关闭时保留已有的一层"
 +	_refresh()
 +
-+func _build_extra_card(key: String, title: String, cb: Callable, desc: Label) -> void:
++func _label(parent: Control, caption: String) -> Label:
++	var label := Label.new()
++	label.text = caption
++	label.add_theme_font_override("font", host.UiFont)
++	label.add_theme_font_size_override("font_size", 16)
++	label.add_theme_color_override("font_color", host.COL_GOLD)
++	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
++	parent.add_child(label)
++	return label
++
++func _line(list: VBoxContainer, title: String, choices: Dictionary) -> Label:
 +	var card := PanelContainer.new()
-+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-+	card.add_theme_stylebox_override("panel", api.make_box(Color("#191a32"), Color("#3d3761"), 11, 13, 8))
-+	_extras_grid.add_child(card)
-+	var box := VBoxContainer.new()
-+	box.add_theme_constant_override("separation", 3)
-+	card.add_child(box)
-+	var top := HBoxContainer.new()
-+	top.add_theme_constant_override("separation", 8)
-+	box.add_child(top)
-+	var dot := Label.new()
-+	dot.text = "○"
-+	dot.custom_minimum_size.x = 18
-+	dot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-+	dot.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-+	dot.add_theme_font_size_override("font_size", 18)
-+	dot.add_theme_color_override("font_color", Color("#7b76a1"))
-+	top.add_child(dot)
-+	var title_label := Label.new()
-+	title_label.text = title
-+	title_label.add_theme_font_size_override("font_size", 17)
-+	title_label.add_theme_color_override("font_color", Color("#f2edff"))
-+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-+	title_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-+	top.add_child(title_label)
-+	var action := Button.new()
-+	action.text = "开启"
-+	action.custom_minimum_size = Vector2(70, 34)
-+	action.add_theme_font_size_override("font_size", 14)
-+	api.style_button(action, "soft")
-+	action.pressed.connect(cb)
-+	top.add_child(action)
-+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-+	desc.add_theme_font_size_override("font_size", 13)
-+	desc.add_theme_color_override("font_color", Color("#b6afd2"))
-+	desc.custom_minimum_size.y = 36
-+	box.add_child(desc)
-+	EXTRA_UI[key] = {"card": card, "dot": dot, "action": action, "on": null}
++	card.add_theme_stylebox_override("panel", host.make_box(Color("#191831"), Color("#353056"), 10, 12, 6))
++	list.add_child(card)
++	var line := HBoxContainer.new()
++	line.add_theme_constant_override("separation", 6)
++	card.add_child(line)
++	var label := _label(line, title)
++	for id in choices:
++		_button(line, id, choices[id])
++	return label
 +
-+func _build_coin_card(key: String, title: String, desc: Label) -> void:
-+	# 抽奖币（魔法币）：单次动作卡 —— 每次 +100 / 清空为 0（不再是“开启锁定 99999”的开关）。
-+	var card := PanelContainer.new()
-+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-+	card.add_theme_stylebox_override("panel", api.make_box(Color("#191a32"), Color("#3d3761"), 11, 13, 8))
-+	_extras_grid.add_child(card)
-+	var box := VBoxContainer.new()
-+	box.add_theme_constant_override("separation", 3)
-+	card.add_child(box)
-+	var top := HBoxContainer.new()
-+	top.add_theme_constant_override("separation", 6)
-+	box.add_child(top)
-+	var dot := Label.new()
-+	dot.text = "○"
-+	dot.custom_minimum_size.x = 18
-+	dot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-+	dot.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-+	dot.add_theme_font_size_override("font_size", 18)
-+	dot.add_theme_color_override("font_color", Color("#ffd88a"))
-+	top.add_child(dot)
-+	var title_label := Label.new()
-+	title_label.text = title
-+	title_label.add_theme_font_size_override("font_size", 17)
-+	title_label.add_theme_color_override("font_color", Color("#f2edff"))
-+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-+	title_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-+	top.add_child(title_label)
-+	var add_btn := Button.new()
-+	add_btn.text = "+%d" % COINS_STEP
-+	add_btn.custom_minimum_size = Vector2(66, 34)
-+	add_btn.add_theme_font_size_override("font_size", 14)
-+	add_btn.tooltip_text = "每次点击 +%d 抽奖币（魔法币），档案页与存档同步" % COINS_STEP
-+	api.style_button(add_btn, "soft")
-+	add_btn.pressed.connect(func(): _coins_change(COINS_STEP, false))
-+	top.add_child(add_btn)
-+	var clear_btn := Button.new()
-+	clear_btn.text = "清空"
-+	clear_btn.custom_minimum_size = Vector2(58, 34)
-+	clear_btn.add_theme_font_size_override("font_size", 14)
-+	clear_btn.tooltip_text = "把抽奖币（魔法币）清空为 0，档案页与存档同步"
-+	api.style_button(clear_btn, "soft")
-+	clear_btn.pressed.connect(func(): _coins_change(0, true))
-+	top.add_child(clear_btn)
-+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-+	desc.add_theme_font_size_override("font_size", 13)
-+	desc.add_theme_color_override("font_color", Color("#b6afd2"))
-+	desc.custom_minimum_size.y = 36
-+	box.add_child(desc)
-+	EXTRA_UI[key] = {"card": card, "dot": dot, "action": add_btn, "clear": clear_btn, "on": null}
-+
-+func _add_row_card(i: int) -> void:
-+	var idx: int = i
-+	var hold: bool = bool(ROWS[i].get("hold", true))
-+	var card := PanelContainer.new()
-+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-+	card.custom_minimum_size = Vector2(0, 60)
-+	card.add_theme_stylebox_override("panel", api.make_box(Color("#191a32"), Color("#3d3761"), 11, 13, 7))
-+	_rows_grid.add_child(card)
-+	var row := HBoxContainer.new()
-+	row.add_theme_constant_override("separation", 9)
-+	card.add_child(row)
-+	var dot := Label.new()
-+	dot.text = "○"
-+	dot.custom_minimum_size.x = 18
-+	dot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-+	dot.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-+	dot.add_theme_font_size_override("font_size", 18)
-+	dot.add_theme_color_override("font_color", Color("#7b76a1"))
-+	row.add_child(dot)
-+	var texts := VBoxContainer.new()
-+	texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-+	texts.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-+	texts.add_theme_constant_override("separation", 0)
-+	row.add_child(texts)
-+	var title_label := Label.new()
-+	title_label.text = String(ROWS[i]["n"])
-+	title_label.clip_text = true
-+	title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-+	title_label.add_theme_font_size_override("font_size", 17)
-+	title_label.add_theme_color_override("font_color", Color("#f2edff"))
-+	texts.add_child(title_label)
-+	var gcn := _group_cn(str(ROWS[i].get("g", "")))
-+	var meta_text := "%s · %s%s" % [str(ROWS[i]["k"]), "保持" if hold else "单次",
-+		(" · 互斥:" + gcn) if gcn != "" else ""]
-+	var meta := Label.new()
-+	meta.text = meta_text
-+	meta.add_theme_font_size_override("font_size", 13)
-+	meta.add_theme_color_override("font_color", Color("#938caf"))
-+	texts.add_child(meta)
-+	var action := Button.new()
-+	action.text = "开启" if hold else "触发"
-+	action.custom_minimum_size = Vector2(78, 38)
-+	action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-+	action.add_theme_font_size_override("font_size", 15)
-+	api.style_button(action, "soft")
-+	action.pressed.connect(func(): _set_row(idx, not ON[idx]))
-+	row.add_child(action)
-+	ROW_UI.append({"card": card, "dot": dot, "action": action, "on": null, "hold": hold})
-+	var cb := CheckButton.new()
-+	cb.visible = false
-+	cb.set_pressed_no_signal(ON[i])
-+	cb.toggled.connect(func(v): _set_row(idx, v))
-+	card.add_child(cb)
-+	CB.append(cb)
-+
-+func _sync_trainer_ui() -> void:
-+	for i in ROW_UI.size():
-+		var ui: Dictionary = ROW_UI[i]
-+		var on: bool = bool(ON[i])
-+		if ui.get("on") == on:
-+			continue
-+		ui["on"] = on
-+		var card: PanelContainer = ui["card"]
-+		card.add_theme_stylebox_override("panel", api.make_box(
-+			Color("#21192f") if on else Color("#191a32"),
-+			Color("#b85b8e") if on else Color("#3d3761"), 11, 13, 7))
-+		var dot: Label = ui["dot"]
-+		dot.text = "●" if on else "○"
-+		dot.add_theme_color_override("font_color", Color("#72e6bf") if on else Color("#7b76a1"))
-+		var btn: Button = ui["action"]
-+		var hold: bool = bool(ui["hold"])
-+		btn.text = ("关闭" if hold else "已触发") if on else ("开启" if hold else "触发")
-+		btn.tooltip_text = ("再次点击复位；单次效果不会撤销" if on and not hold else "")
-+		api.style_button(btn, "pink_outline" if on else "soft")
-+	_sync_extra_ui()
-+
-+func _sync_extra_ui() -> void:
-+	_sync_one_extra("mark", on_mark)
-+	_sync_one_extra("overdrive", on_overdrive)
-+
-+func _sync_one_extra(key: String, on: bool) -> void:
-+	if not EXTRA_UI.has(key):
-+		return
-+	var ui: Dictionary = EXTRA_UI[key]
-+	if ui.get("on") == on:
-+		return
-+	ui["on"] = on
-+	var card: PanelContainer = ui["card"]
-+	card.add_theme_stylebox_override("panel", api.make_box(
-+		Color("#21192f") if on else Color("#191a32"),
-+		Color("#b85b8e") if on else Color("#3d3761"), 11, 13, 8))
-+	var dot: Label = ui["dot"]
-+	dot.text = "●" if on else "○"
-+	dot.add_theme_color_override("font_color", Color("#72e6bf") if on else Color("#7b76a1"))
-+	var btn: Button = ui["action"]
-+	btn.text = "关闭" if on else "开启"
-+	api.style_button(btn, "pink_outline" if on else "soft")
-+
-+# ---------------- 本地附加：淫纹 / 抽奖币（+100 / 清空） ----------------
-+
-+func _pleasure():
-+	var p = _pl()
-+	if p == null:
-+		return null
-+	var ple = p.get("pleasure")
-+	return ple if ple != null and is_instance_valid(ple) else null
-+
-+func _mark_float() -> float:
-+	var ple = _pleasure()
-+	if ple == null:
-+		return 0.0
-+	var v = ple.get("mark_left")
-+	if v is float or v is int:
-+		var f := float(v)
-+		return f if is_finite(f) else 0.0
-+	return 0.0
-+
-+func _apply_mark_now(ple) -> void:
-+	if ple == null or not is_instance_valid(ple):
-+		return
-+	if ple.has_method("apply_mark"):
-+		ple.call("apply_mark", MARK_SECONDS)
-+	else:
-+		ple.set("mark_left", maxf(_mark_float(), MARK_SECONDS))
-+
-+func _set_mark(pressed: bool) -> void:
-+	if on_mark == pressed:
-+		return
-+	on_mark = pressed
-+	var ple = _pleasure()
-+	if pressed:
-+		if ple != null:
-+			if not mark_recorded:
-+				mark_orig = _mark_float()
-+				mark_recorded = true
-+			_apply_mark_now(ple)
-+			msg = "淫纹：已主动上（%d 秒，快感增量 ×%.1f）" % [int(MARK_SECONDS), MARK_MULTIPLIER]
-+		else:
-+			msg = "淫纹：已开启，进入关卡后自动上"
-+	else:
-+		if ple != null and mark_recorded:
-+			ple.set("mark_left", mark_orig)
-+			if ple.has_signal("changed"):
-+				ple.emit_signal("changed")
-+		mark_recorded = false
-+		msg = "淫纹：已关闭（已还原原值）"
-+	util.log("[修改器] " + msg)
-+	_refresh()
-+
-+func _run_progress():
-+	# 关卡内的那份存档：player.build.progress（开局时从磁盘读入；撤离结算 / 仓库存取都用它写盘）。
-+	# 只改存档文件不改它的话，下一次 _persist 会用内存里的旧值把 coins 覆盖回去。
-+	var p = _pl()
-+	if p == null:
-+		return null
-+	var b = p.get("build")
-+	if b == null or not is_instance_valid(b):
-+		return null
-+	var pr = b.get("progress")
-+	if pr != null and is_instance_valid(pr) and (pr.get("archive") is Dictionary):
-+		return pr
-+	return null
-+
-+func _profile_slot(pr) -> int:
-+	var id = pr.get("slot")
-+	return int(id) if id is int else int(bool(pr.get("preset")))
-+
-+func _live_slot() -> int:
-+	var pr = _run_progress()
-+	return _profile_slot(pr) if pr != null else Progress.active_slot
-+
-+const Slots := preload("res://factory/save_slots.gd")
-+
-+func _coins_cfg_path(slot: int = 0) -> String:
-+	var game: Progress.Session = Progress.Session.for_origin(slot)
-+	if game: return Slots.path(game.number) if game.number else ""
-+	return Progress.profile_path(Progress.storage_path, slot)
-+
-+func _live_get_coins() -> int:
-+	var pr = _run_progress()
-+	return pr.archive.coins if pr else -1
-+
-+func _read_cfg_coins(path: String) -> int:
-+	var game: Progress.Session = Progress.Session.for_origin(_live_slot())
-+	if game:
-+		if not game.number or path != Slots.path(game.number): return -1
-+		var record := Slots.read(game.number)
-+		return record.get("data",{}).get("profile",{}).get("progress",{}).get("escape",{}).get("archive",{}).get("coins",-1)
-+	var cfg := ConfigFile.new()
-+	if cfg.load(path) != OK: return -1
-+	return cfg.get_value("escape","archive",{}).get("coins",-1)
-+
-+func _coins_change(step: int, clear: bool) -> void:
-+	var pr: Progress = _run_progress()
-+	if not pr: return
-+	var game: Progress.Session = Progress.Session.for_origin(pr.slot)
-+	var before: int = pr.archive.coins
-+	var amount := 0 if clear else before + step
-+	var old := pr.archive
-+	var files := game.files if game else {}
-+	var ok := pr.workshop_coins(amount)
-+	if ok and game and game.number:
-+		ok = Slots.store_workshop_coins(game, old)
-+		if not ok:
-+			game.files = files
-+			pr.archive = old
-+			pr._ledger.remember(before)
-+	if ok:
-+		if not game or game.number: coins_writes += 1
-+		msg = "抽奖币 %d → %d · %s" % [before,amount,Progress.active_name()]
-+		if game and not game.number: msg += "（随首次存档保存）"
-+	else:
-+		msg = "存档已变化或不可写，请先保存后再试"
-+	util.log("[修改器] " + msg)
-+	_refresh()
-+
-+# ---------------- 本地附加：无限火力（跳蛋/乳环等震动玩具） ----------------
-+# 0.4 原版 player.start_overdrive(seconds) 会把 overdrive_left 设为 seconds、
-+# 充满所有 motor 电量并对 _active_motors 里每个 motor 调 set_overdrive(true)。
-+# 高档、无限电量、期间无法遥控；overdrive_left 随帧递减，到期自动关。
-+# 开关期间我们持续补满 overdrive_left 以保持常驻；关闭则清零并逐 motor 解除。
-+
-+func _overdrive_left() -> float:
-+	var p = _pl()
-+	if p == null:
-+		return 0.0
-+	var v = p.get("overdrive_left")
-+	if v is float or v is int:
-+		var f := float(v)
-+		return f if is_finite(f) else 0.0
-+	return 0.0
-+
-+func _start_overdrive_now(p) -> void:
-+	if p == null or not is_instance_valid(p):
-+		return
-+	if p.has_method("start_overdrive"):
-+		p.call("start_overdrive", OVERDRIVE_SECONDS)
-+	else:
-+		p.set("overdrive_left", maxf(_overdrive_left(), OVERDRIVE_SECONDS))
-+		var am = p.get("_active_motors")
-+		if am is Dictionary:
-+			for slot in am.keys():
-+				var m = am[slot]
-+				if m != null and is_instance_valid(m) and m.has_method("set_overdrive"):
-+					m.call("set_overdrive", true)
-+
-+func _stop_overdrive_now(p) -> void:
-+	if p == null or not is_instance_valid(p):
-+		return
-+	p.set("overdrive_left", 0.0)
-+	var am = p.get("_active_motors")
-+	var ch = p.get("motor_channels")
-+	if am is Dictionary:
-+		for slot in am.keys():
-+			var m = am[slot]
-+			if m != null and is_instance_valid(m) and m.has_method("set_overdrive"):
-+				m.call("set_overdrive", false)
-+			if ch is Dictionary and ch.has(slot):
-+				var c = ch[slot]
-+				if c != null and is_instance_valid(c) and c.has_method("stop"):
-+					c.call("stop")
-+
-+func _set_overdrive(pressed: bool) -> void:
-+	if on_overdrive == pressed:
-+		return
-+	on_overdrive = pressed
-+	var p = _pl()
-+	if pressed:
-+		if p != null:
-+			_start_overdrive_now(p)
-+			var am = p.get("_active_motors")
-+			var n: int = int(am.size()) if am is Dictionary else 0
-+			msg = "无限火力：已开启（%d 个震动玩具·跳蛋/乳环常驻高档）" % n
-+		else:
-+			msg = "无限火力：已开启，进入关卡后自动上"
-+	else:
-+		_stop_overdrive_now(p)
-+		msg = "无限火力：已关闭（已还原原版震动）"
-+	util.log("[修改器] " + msg)
-+	_refresh()
-+
-+func _tick_extra() -> void:
-+	if on_overdrive:
-+		var p = _pl()
-+		if p != null and _overdrive_left() < OVERDRIVE_SECONDS * 0.5:
-+			_start_overdrive_now(p)
-+			var am = p.get("_active_motors")
-+			var n: int = int(am.size()) if am is Dictionary else 0
-+			msg = "无限火力：保持中（%d 个震动玩具）" % n
-+
-+	if on_mark:
-+		var ple = _pleasure()
-+		if ple != null:
-+			if not mark_recorded:
-+				mark_orig = _mark_float()
-+				mark_recorded = true
-+			if _mark_float() < MARK_SECONDS - 0.05:
-+				_apply_mark_now(ple)
-+# ---------------- 定位 ----------------
-+
-+func _spath(node) -> String:
-+	if node == null or not is_instance_valid(node):
-+		return ""
-+	var sc = node.get_script()
-+	if sc == null:
-+		return ""
-+	return str(sc.resource_path)
-+
-+func _pl():
-+	return util.player()
-+
-+func _bd():
-+	return util.real_body()
-+
-+func _stage():
-+	return util.stage()
-+
-+func _enc_list() -> Array:
-+	var out := []
-+	var root = get_tree().root if get_tree() != null else null
-+	if root == null:
-+		return out
-+	for node in root.find_children("*", "", true, false):
-+		var sp := _spath(node)
-+		if sp.ends_with("patrol_encounter.gd") or sp.ends_with("expedition_shift.gd"):
-+			out.append(node)
-+	return out
-+
-+func _enc_call(method: String, args: Array) -> bool:
-+	for e in _enc_list():
-+		if e.has_method(method):
-+			e.callv(method, args)
-+			return true
-+	return false
-+
-+func _patrols() -> Array:
-+	var out := []
-+	var root = get_tree().root if get_tree() != null else null
-+	if root == null:
-+		return out
-+	for node in root.find_children("*", "", true, false):
-+		if _spath(node) == "res://factory/patrol.gd":
-+			out.append(node)
-+	return out
-+
-+func _nearest_patrol():
-+	var p = _pl()
-+	if p == null or not (p is Node2D):
-+		return null
-+	var best = null
-+	var bd := 1e18
-+	for u in _patrols():
-+		if u is Node2D:
-+			var d: float = (u as Node2D).global_position.distance_squared_to((p as Node2D).global_position)
-+			if d < bd:
-+				bd = d
-+				best = u
-+	return best
-+
-+# ---------------- 开关 ----------------
-+
-+func _set_row(i: int, v: bool) -> void:
-+	if i < 0 or i >= ON.size() or ON[i] == v:
-+		return
-+	ON[i] = v
-+	if i < CB.size() and CB[i] != null and is_instance_valid(CB[i]):
-+		CB[i].set_pressed_no_signal(v)
-+	if v:
-+		_grab(i)
-+		var off := []
-+		for j in _exclusive(i):
-+			if ON[j]:
-+				ON[j] = false
-+				if j < CB.size() and CB[j] != null and is_instance_valid(CB[j]):
-+					CB[j].set_pressed_no_signal(false)
-+				_restore(j)
-+				off.append(str(ROWS[j]["n"]))
-+		if not off.is_empty():
-+			note = "（已自动关闭互斥项：" + "、".join(off) + "）"
-+		_apply(i, true)
-+	else:
-+		_restore(i)
-+	_after(i)
-+
-+func _after(i: int) -> void:
-+	msg = "%s %s" % [str(ROWS[i]["n"]), ("打开" if ON[i] else "关闭")]
-+	util.log("[修改器] " + msg + (" " + note if note != "" else ""))
-+	_refresh()
-+
-+func _exclusive(i: int) -> Array:
-+	var out := []
-+	for g in GROUPS.values():
-+		if (g as Array).has(i):
-+			for j in g:
-+				if j != i:
-+					out.append(j)
-+	return out
-+
-+func _group_of(i: int) -> String:
-+	for k in GROUPS.keys():
-+		if (GROUPS[k] as Array).has(i):
-+			return str(k)
-+	return ""
-+
-+func _all(v: bool) -> void:
-+	for i in ROWS.size():
-+		if ON[i] == v:
-+			continue
-+		ON[i] = v
-+		if i < CB.size() and CB[i] != null and is_instance_valid(CB[i]):
-+			CB[i].set_pressed_no_signal(v)
-+		if v:
-+			_grab(i)
-+		else:
-+			_restore(i)
-+	if not v:
-+		if on_mark:
-+			_set_mark(false)
-+	msg = "全部" + ("打开" if v else "关闭")
-+	_refresh()
-+
-+func _preset(from_i: int) -> void:
-+	for i in ROWS.size():
-+		var want: bool = (i < from_i) if from_i == 20 else (i >= from_i)
-+		if ON[i] == want:
-+			continue
-+		ON[i] = want
-+		if i < CB.size() and CB[i] != null and is_instance_valid(CB[i]):
-+			CB[i].set_pressed_no_signal(want)
-+		if want:
-+			_grab(i)
-+		else:
-+			_restore(i)
-+	msg = "已应用预设（%s）" % ("前 20 项正向" if from_i == 20 else "后 11 项战败向")
-+	_refresh()
-+
-+# ---------------- 原值记录 / 复原 ----------------
-+
-+func _set_points(p, points: Vector3i) -> void:
-+	var was_open: bool = p.magic_proficiency >= 5
-+	p.build.points = points
-+	p._sync_stamina_limit()
-+	p.sync_skill_room()
-+	if was_open != (p.magic_proficiency >= 5):
-+		p.inventory.changed.emit()
-+
-+func _pause_patrols(p) -> void:
-+	# FieldInspection is ticked by the encounter, independently of each guard.
-+	var nodes := _patrols()
-+	var encounter: Node = p.get_node_or_null("../PatrolEncounter")
-+	if encounter != null:
-+		nodes.append(encounter)
-+	for node in nodes:
-+		if not _paused_nodes.has(node):
-+			_paused_nodes[node] = [node.is_physics_processing(), node.is_processing()]
-+		node.set_physics_process(false)
-+		if node != encounter:
-+			node.set_process(false)
-+
-+func _resume_patrols() -> void:
-+	for node in _paused_nodes:
-+		if not is_instance_valid(node): continue
-+		var previous: Array = _paused_nodes[node]
-+		node.set_physics_process(previous[0])
-+		node.set_process(previous[1])
-+	_paused_nodes.clear()
-+
-+func _set_durability(body, low: bool) -> void:
-+	# Snapshot each piece on first contact, also for gear fitted after enabling
-+	# the row. One multi-slot binding must never overwrite its own snapshot.
-+	for item in body._worn.values():
-+		if item == null: continue
-+		var id: int = item.get_instance_id()
-+		if not _durability_before.has(id):
-+			_durability_before[id] = [weakref(item), item.durability, item.slip_durability]
-+		if low:
-+			var floor_value := K9Plus.FLOOR if K9Plus.is_plus(item) else 0.01
-+			item.durability = minf(floor_value, item.max_durability)
-+			if item.trait_of("slip_track"):
-+				item.slip_durability = minf(floor_value, item.slip_max_durability)
-+		else:
-+			item.durability = item.max_durability
-+			item.slip_durability = item.slip_max_durability
-+
-+func _restore_durability() -> void:
-+	for record in _durability_before.values():
-+		var item = record[0].get_ref()
-+		if item == null: continue
-+		# A tool can permanently lower the cap while the trainer is active.
-+		item.durability = minf(record[1], item.max_durability)
-+		item.slip_durability = minf(record[2], item.slip_max_durability)
-+	_durability_before.clear()
-+
-+func _grab(i: int) -> void:
-+	var p = _pl()
-+	if p == null:
-+		return
-+	if i == 3:
-+		var bd0 = p.get("build")
-+		if bd0 != null and is_instance_valid(bd0) and bd0.get("points") != null:
-+			SV["points"] = bd0.get("points")
-+	elif i == 4:
-+		SV["speed"] = p.get("speed")
-+	elif i == 13:
-+		SV["downed"] = _patrols()
-+		for u in SV["downed"]:
-+			if u.get("down_left") != null:
-+				SV["down_" + str(u.get_instance_id())] = float(u.get("down_left"))
-+
-+func _restore(i: int) -> void:
-+	var p = _pl()
-+	if i == 3 and p != null:
-+		if SV.has("points"):
-+			var bd2 = p.get("build")
-+			if bd2 != null and is_instance_valid(bd2):
-+				_set_points(p, SV["points"])
-+	elif i == 4 and p != null and SV.has("speed"):
-+		p.set("speed", SV["speed"])
-+	elif i == 5 and p != null:
-+		p.set("invisible_left", 0.0)
-+	elif i == 6:
-+		_resume_patrols()
-+	elif i == 13:
-+		for u in _patrols():
-+			if u != null and is_instance_valid(u):
-+				if u.has_method("restore_service"):
-+					u.call("restore_service")
-+				if u.get("down_left") != null:
-+					u.set("down_left", 0.0)
-+	elif i == 19 or i == 30:
-+		_restore_durability()
-+	elif i == 29:
-+		if p != null and not ON[9] and not ON[16]:
-+			p.set("restraint_controls", false)
-+			p.set("restraint_moving", false)
-+
-+# ---------------- 主逻辑 ----------------
-+
-+func _apply(i: int, fire: bool) -> void:
-+	var p = _pl()
-+	var b = _bd()
-+	var hold := bool(ROWS[i]["hold"])
-+	if not hold and not fire:
-+		return
-+	if p == null and i not in [6, 12, 13, 14, 15, 23, 24, 25, 26]:
-+		return
-+	if i == 0 and p != null:
-+		p.set("stamina", p.get("stamina_limit"))
-+	elif i == 1 and p != null:
-+		p.set("mana", p.get("mana_limit"))
-+	elif i == 2 and p != null:
-+		p.set("mana_stored", p.get("mana_storage_capacity"))
-+	elif i == 3 and p != null:
-+		# 0.03-fix4: strength/dexterity are derived from build.points (read from
-+		# the getters); current_strength/current_dexterity are read-only getters.
-+		# Set the source values so the derived attributes follow.
-+		var bd = p.get("build")
-+		if bd != null and is_instance_valid(bd) and bd.get("points") is Vector3i:
-+			_set_points(p, Vector3i(20, 20, 20))
-+	elif i == 4 and p != null:
-+		var base = SV.get("speed", 64.0)
-+		if base == null or float(base) <= 0.0:
-+			base = 64.0
-+		p.set("speed", float(base) * 2.5)
-+	elif i == 5 and p != null:
-+		p.set("invisible_left", 9999.0)
-+		p.set("invisible_cooldown", 0.0)
-+	elif i == 6 and p != null:
-+		_pause_patrols(p)
-+	elif i == 7 and p != null:
-+		var cd = p.get("spell_cooldowns")
-+		if cd is Dictionary:
-+			(cd as Dictionary).clear()
-+	elif i == 8 and p != null:
-+		var ple = p.get("pleasure")
-+		if ple != null and is_instance_valid(ple):
-+			ple.set("value", 0.0)
-+	elif i == 9 and p != null:
-+		var bal = p.get("balance")
-+		if bal != null and is_instance_valid(bal):
-+			bal.set("added", 0.0)
-+			if bal.has_method("clear_accumulation"):
-+				bal.call("clear_accumulation")
-+	elif i == 10 or i == 11:
-+		util.all_off_real()
-+	elif i == 12:
-+		_enc_call("change_alert", [-1000])
-+	elif i == 13:
-+		for u in _patrols():
-+			if u != null and is_instance_valid(u):
-+				if u.has_method("take_hit"):
-+					u.call("take_hit", 9999, true, 60.0)
-+				if u.has_method("disengage"):
-+					u.call("disengage")
-+				if u.get("down_left") != null:
-+					u.set("down_left", 60.0)
-+				for e in _enc_list():
-+					if e.has_method("disabled_enemy"):
-+						e.call("disabled_enemy", u)
-+	elif i == 14:
-+		var st = _stage()
-+		if st != null:
-+			var ops = st.get("openables")
-+			if ops is Array:
-+				for o in ops:
-+					if o != null and is_instance_valid(o):
-+						if o.get("has_lock") != null:
-+							o.set("has_lock", false)
-+						if o.get("starts_locked") != null:
-+							o.set("starts_locked", false)
-+			var cons = st.get("containers")
-+			if cons is Array:
-+				for c in cons:
-+					if c != null and is_instance_valid(c):
-+						if c.get("has_lock") != null:
-+							c.set("has_lock", false)
-+						if c.get("starts_locked") != null:
-+							c.set("starts_locked", false)
-+	elif i == 15:
-+		_enc_call("_issue_vault_cards", [])
-+	elif i == 16 and p != null:
-+		p.set("being_escorted", false)
-+		p.set("restraint_controls", false)
-+		p.set("restraint_moving", false)
-+	elif i == 17 and p is Node2D:
-+		var st2 = _stage()
-+		if st2 != null:
-+			var gate = st2.get("exit_gate")
-+			if gate is Node2D:
-+				(p as Node2D).global_position = (gate as Node2D).global_position + Vector2(0, -48)
-+	elif i == 18 and p is Node2D:
-+		var st3 = _stage()
-+		if st3 != null:
-+			var cons2 = st3.get("containers")
-+			if cons2 is Array and not (cons2 as Array).is_empty():
-+				var best = null
-+				var bd := 1e18
-+				for c in cons2:
-+					if c is Node2D:
-+						var d: float = (c as Node2D).global_position.distance_squared_to((p as Node2D).global_position)
-+						if d < bd:
-+							bd = d
-+							best = c
-+				if best != null:
-+					(p as Node2D).global_position = (best as Node2D).global_position + Vector2(0, 40)
-+	elif (i == 19 or i == 30) and b != null:
-+		_set_durability(b, i == 19)
-+	elif i == 20 and p != null:
-+		p.set("stamina", 0.0)
-+		p.set("exhausted", true)
-+	elif i == 21 and p != null:
-+		var ple2 = p.get("pleasure")
-+		if ple2 != null and is_instance_valid(ple2):
-+			ple2.set("value", ple2.get("maximum"))
-+			if ple2.get("lock_left") != null:
-+				ple2.set("lock_left", 0.0)
-+	elif i == 22 and p != null:
-+		var bal2 = p.get("balance")
-+		if bal2 != null and is_instance_valid(bal2):
-+			bal2.set("added", 99.0)
-+	elif i == 23:
-+		_enc_call("change_alert", [1000])
-+	elif i == 24:
-+		var pp = _pl()
-+		var at := Vector2.ZERO
-+		if pp is Node2D:
-+			at = (pp as Node2D).global_position
-+		_enc_call("trigger_alarm", [at, 100, "mod"])
-+		for u in _patrols():
-+			if u != null and is_instance_valid(u) and u.has_method("show_contact"):
-+				u.call("show_contact", true)
-+	elif i == 25:
-+		if p != null:
-+			p.set("stamina", 0.0)
-+			p.set("exhausted", true)
-+		var pp2 = _pl()
-+		var at2 := Vector2.ZERO
-+		if pp2 is Node2D:
-+			at2 = (pp2 as Node2D).global_position
-+		_enc_call("trigger_alarm", [at2, 100, "mod"])
-+		_enc_call("damage_player", [999.0])
-+		var u3 = _nearest_patrol()
-+		if u3 is Node2D and pp2 is Node2D:
-+			(pp2 as Node2D).global_position = (u3 as Node2D).global_position + Vector2(0, 40)
-+		if u3 != null and is_instance_valid(u3) and u3.has_method("show_contact"):
-+			u3.call("show_contact", true)
-+	elif i == 26:
-+		var u4 = _nearest_patrol()
-+		if u4 != null and is_instance_valid(u4):
-+			var pp3 = _pl()
-+			if u4.has_method("show_contact"):
-+				u4.call("show_contact", true)
-+			if u4.has_method("begin_chase"):
-+				u4.call("begin_chase", true)
-+			if u4.has_method("investigate") and pp3 is Node2D:
-+				u4.call("investigate", (pp3 as Node2D).global_position)
-+	elif i == 27 and b != null:
-+		if b.has_method("reinforce_all"):
-+			b.call("reinforce_all")
-+		if b.has_method("_refresh_equipment"):
-+			b.call("_refresh_equipment")
-+	elif i == 28 and b != null:
-+		var w3 = b.get("_worn")
-+		if w3 is Dictionary:
-+			for k in (w3 as Dictionary).keys():
-+				if b.has_method("add_lock"):
-+					b.call("add_lock", k)
-+				var it2 = (w3 as Dictionary)[k]
-+				if it2 != null and is_instance_valid(it2) and it2.get("has_lock") != null:
-+					it2.set("has_lock", true)
-+	elif i == 29 and p != null:
-+		# 0.03-fix4: movement_locked/locked are getter-only. restraint_controls
-+		# is the writable input lock used by the body inspector.
-+		p.set("restraint_controls", true)
-+
-+# ---------------- 周期 / 状态 ----------------
-+
-+func _process(dt: float) -> void:
-+	if not api.active:
-+		return
-+	tick_a += dt
-+	stat_a += dt
-+	if tick_a >= 0.2:
-+		tick_a = 0.0
-+		for i in ROWS.size():
-+			if ON[i]:
-+				_apply(i, false)
-+		_tick_extra()
-+	if stat_a >= 0.6:
-+		stat_a = 0.0
-+		_refresh()
-+
-+func _input(e: InputEvent) -> void:
-+	if not hotkeys or not api.active:
-+		return
-+	if not (e is InputEventKey) or not e.pressed or e.echo:
-+		return
-+	var i := _hotkey_index((e as InputEventKey).keycode)
-+	if i >= 0 and i < ROWS.size():
-+		_set_row(i, not ON[i])
-+		note = "（热键 " + str(ROWS[i]["k"]) + "）"
-+		get_viewport().set_input_as_handled()
-+
-+func _hotkey_index(k: int) -> int:
-+	if k >= KEY_KP_1 and k <= KEY_KP_9:
-+		return k - KEY_KP_1
-+	if k == KEY_KP_0:
-+		return 9
-+	if k == KEY_KP_ADD:
-+		return 10
-+	if k == KEY_KP_SUBTRACT:
-+		return 11
-+	if k == KEY_KP_MULTIPLY:
-+		return 12
-+	if k == KEY_KP_DIVIDE:
-+		return 13
-+	if k == KEY_KP_PERIOD:
-+		return 14
-+	if k == KEY_KP_ENTER:
-+		return 15
-+	if k == KEY_INSERT:
-+		return 16
-+	if k == KEY_HOME:
-+		return 17
-+	if k == KEY_END:
-+		return 18
-+	if k == KEY_PAGEUP:
-+		return 19
-+	if k == KEY_PAGEDOWN:
-+		return 20
-+	if k == KEY_QUOTELEFT:
-+		return 21
-+	if k == KEY_F12:
-+		return 22
-+	if k == KEY_BRACKETLEFT:
-+		return 23
-+	if k == KEY_BRACKETRIGHT:
-+		return 24
-+	if k == KEY_BACKSLASH:
-+		return 25
-+	if k == KEY_EQUAL:
-+		return 26
-+	if k == KEY_COMMA:
-+		return 27
-+	if k == KEY_PERIOD:
-+		return 28
-+	if k == KEY_SEMICOLON:
-+		return 29
-+	if k == KEY_APOSTROPHE:
-+		return 30
-+	return -1
++func _button(line: HBoxContainer, id: String, caption: String) -> void:
++	var button := Button.new()
++	button.name = id
++	button.text = caption
++	button.custom_minimum_size = Vector2(88, 40)
++	button.add_theme_font_size_override("font_size", 16)
++	button.pressed.connect(invoke.bind(id))
++	buttons[id] = button
++	line.add_child(button)
++	button.tooltip_text = "持续开关" if id in SWITCHES else "单次"
++	if id in ["zero", "peak"]: button.tooltip_text = "关闭时执行最后一次选择"
++	if id in ["patrol_normal", "alert_normal"]: button.tooltip_text = "停止强制控制"
++	if id == "cards": button.tooltip_text = "给两名预备精英补门禁卡"
 +
 +func _refresh() -> void:
-+	if lab_state == null or not is_instance_valid(lab_state):
-+		return
-+	var p = _pl()
-+	var b = _bd()
-+	var n := 0
-+	var nb := 0
-+	for i in ON.size():
-+		if ON[i]:
-+			n += 1
-+			if not bool(ROWS[i]["hold"]):
-+				nb += 1
-+	if p == null:
-+		lab_state.text = "未进入关卡（标题界面不生效）｜ 已开 %d 项 ｜ %s" % [n, _info_line()]
-+	else:
-+		var ple = p.get("pleasure")
-+		var pv = "?"
-+		if ple != null and is_instance_valid(ple):
-+			pv = str(ple.get("value"))
-+		lab_state.text = "体力 %s/%s　魔力 %s　快感 %s　速度 %s　已开 %d 项（单次 %d）｜ %s" % [
-+			str(p.get("stamina")), str(p.get("stamina_limit")), str(p.get("mana")), pv,
-+			str(p.get("speed")), n, nb, _info_line()]
-+	if lab_msg != null and is_instance_valid(lab_msg):
-+		lab_msg.text = "最近：" + msg + ("　" + note if note != "" else "")
-+	if box_hot != null and is_instance_valid(box_hot):
-+		box_hot.set_pressed_no_signal(hotkeys)
-+	if lab_mark != null and is_instance_valid(lab_mark):
-+		var ple = _pleasure()
-+		if ple == null:
-+			lab_mark.text = "淫纹：未进入关卡（开关已开，进入后自动上）" if on_mark else "淫纹：关（进入关卡后可主动上）"
-+		else:
-+			var m := _mark_float()
-+			if m > 0.0:
-+				lab_mark.text = "淫纹：剩余 %.1f 秒（快感增量 ×%.1f）%s" % [m, MARK_MULTIPLIER, " · 开关保持中" if on_mark else ""]
-+			else:
-+				lab_mark.text = "淫纹：未激活" + (" · 开关保持中" if on_mark else "")
-+	if box_mark != null and is_instance_valid(box_mark):
-+		box_mark.set_pressed_no_signal(on_mark)
-+	if lab_coins != null and is_instance_valid(lab_coins):
-+		var live_c := _live_get_coins()
-+		var file_c := _read_cfg_coins(_coins_cfg_path(_live_slot()))
-+		lab_coins.text = "运行中=%s ｜ 存档=%s ｜ 每次 +%d · 写文件 %d 次" % [
-+			("—" if live_c < 0 else str(live_c)), ("—" if file_c < 0 else str(file_c)),
-+			COINS_STEP, coins_writes]
-+	if lab_overdrive != null and is_instance_valid(lab_overdrive):
-+		var p0 = _pl()
-+		var am = p0.get("_active_motors") if p0 != null else null
-+		var motor_n: int = int(am.size()) if am is Dictionary else 0
-+		var od := _overdrive_left()
-+		if on_overdrive:
-+			lab_overdrive.text = "无限火力：开 · 剩余 %.1f 秒 · %d 个震动玩具（保持中）" % [od, motor_n]
-+		else:
-+			lab_overdrive.text = "无限火力：关 · %d 个震动玩具（开=跳蛋/乳环常驻高档）" % motor_n
-+	if box_overdrive != null and is_instance_valid(box_overdrive):
-+		box_overdrive.set_pressed_no_signal(on_overdrive)
-+	_sync_trainer_ui()
++	wear.text = "拘束耐久" if active.has("low") or active.has("full") else "拘束耐久 · 原值"
++	for id in buttons:
++		var selected: bool = active.has(id) or id == pending
++		match id:
++			"patrol_normal": selected = not active.has("pause") and not active.has("disable")
++			"alert_normal": selected = not active.has("alert_min") and not active.has("alert_max")
++		var style := "pill" if id in SWITCHES else "soft"
++		host.style_button(buttons[id], "pill_active" if selected else style)
++	_update_summary()
 +
-+func _info_line() -> String:
-+	var units := _patrols().size()
-+	var encs := _enc_list().size()
-+	var al := ""
-+	for e in _enc_list():
-+		var a = e.get("alert")
-+		if a != null and is_instance_valid(a) and a.get("value") != null:
-+			al = str(a.get("value"))
-+			break
-+	var worn = util.real_worn_count()
-+	note = ""
-+	return "巡逻单位 %d ｜ 遭遇控制器 %d ｜ 警戒 %s ｜ 身上拘束 %d 件" % [units, encs, (al if al != "" else "—"), worn]
++func _message(text: String) -> void:
++	notice = text
++	notice_until = Time.get_ticks_msec() + 2400
++
++func _update_summary() -> void:
++	if not pending.is_empty():
++		summary.text = "关闭控制台时执行 • " + buttons[pending].text
++	elif Time.get_ticks_msec() < notice_until:
++		summary.text = notice
++	else:
++		summary.text = "持续 %d 项   ·   体力 %d   魔力 %d   快感 %d   抽奖币 %d" % [
++			active.size(), player.stamina, player.mana, player.pleasure.value, player.build.progress.archive.coins]
++
++func panel_visibility_changed() -> void:
++	if not host.ui.visible and not pending.is_empty():
++		var command := pending
++		pending = ""
++		player.pleasure.value = player.pleasure.maximum if command == "peak" else 0.0
++		player.pleasure.changed.emit()
++	_refresh()
++
++func invoke(id: String) -> void:
++	if id in SWITCHES:
++		if active.has(id):
++			_stop(id)
++		else:
++			for other in PARTNERS.get(id, []): _stop(other)
++			active[id] = _snapshot(id)
++			_hold(id)
++	else:
++		_once(id)
++	_refresh()
++
++func _once(id: String) -> void:
++	match id:
++		"reset":
++			pending = ""
++			for effect in active.keys(): _stop(effect)
++		"peak", "zero":
++			if host.ui.visible and host._tab == "trainer":
++				pending = "" if pending == id else id
++				if pending.is_empty():
++					notice_until = 0
++		"fall":
++			_stop("steady")
++			player._lose_balance()
++		"exhaust":
++			_stop("stamina")
++			field.exhaust()
++		"charge": _charge()
++		"strip": strip_real()
++		"reinforce":
++			# 在真实基线上加固，避免将临时极低值保存为新基线。
++			_restore_wear()
++			player.body.reinforce_all()
++			if active.has("low") or active.has("full"): _apply_wear()
++		"lock", "unlock":
++			for item in player.body._worn.values():
++				# Binding.has_lock 的 setter 负责普通锁、特殊锁和全身衣双锁。
++				item.has_lock = id == "lock"
++			player.body.settle_equipment()
++		"patrol_normal":
++			_stop("pause")
++			_stop("disable")
++		"alert_normal":
++			_stop("alert_min")
++			_stop("alert_max")
++		"clear_alert":
++			if active.has("alert_min"): return
++			_stop("alert_max")
++			field.alert_to(0)
++		"alarm": field.alarm()
++		"exit", "box": field.teleport(id == "exit")
++		"cards":
++			if not field.issue_cards(): _message("尚未出现两名预备精英")
++		"guard": field.lure_guard()
++		"custody": field.force_custody()
++		"coins", "empty":
++			var progress = player.build.progress
++			if not progress.workshop_coins(0 if id == "empty" else progress.archive.coins + 100):
++				_message("抽奖币更新失败")
++				push_warning("控制台：抽奖币更新失败")
++
++func _snapshot(id: String):
++	match id:
++		"stats": return player.build.points
++		"speed": return player.speed
++		"invisible": return [player.invisible_left, player.invisible_cooldown]
++		"mark": return player.pleasure.mark_left
++		"drive": return player.overdrive_left
++	return true
++
++func _stop(id: String) -> void:
++	if not active.has(id): return
++	var before = active[id]
++	active.erase(id)
++	match id:
++		"speed": player.speed = before
++		"stats": set_points(before)
++		"invisible":
++			player.invisible_left = before[0]
++			player.invisible_cooldown = before[1]
++			player.visibility_spell_changed.emit(before[0] > 0.0)
++		"immobile":
++			if not active.has("steady") and not active.has("release"):
++				player.restraint_controls = false
++				player.restraint_moving = false
++		"mark":
++			player.pleasure.mark_left = before
++			player.pleasure.changed.emit()
++		"drive":
++			player.overdrive_left = before
++			for motor in player._active_motors.values(): motor.set_overdrive(before > 0.0)
++		"full", "low": _restore_wear()
++		"pause": field.resume(field.paused_units)
++		"turrets": field.resume(field.frozen_mounts)
++		"iron": field.resume_iron()
++
++func _process(delta: float) -> void:
++	elapsed += delta
++	if elapsed < PERIOD: return
++	elapsed = fmod(elapsed, PERIOD)
++	evaluate()
++	if host.ui.visible: _update_summary()
++
++func evaluate() -> void:
++	for id in active.keys():
++		if id not in ["alert_min", "alert_max"]: _hold(id)
++	# 巡逻失能可能改变警戒，锁定最后结算。
++	if active.has("alert_min"): field.alert_to(0)
++	if active.has("alert_max"): field.alert_to(100)
++
++func _hold(id: String) -> void:
++	match id:
++		"stamina": player.stamina = player.stamina_limit
++		"mana": player.mana = player.mana_limit
++		"reserve":
++			if player.mana_stored != player.mana_storage_capacity:
++				player.mana_stored = player.mana_storage_capacity
++				player.mana_storage_changed.emit()
++		"stats": set_points(Vector3i(20, 20, 20))
++		"speed": player.speed = active.speed * 2.5
++		"invisible":
++			var entering: bool = player.invisible_left <= 0
++			player.invisible_left = 10000.0
++			player.invisible_cooldown = 0.0
++			if entering: player.visibility_spell_changed.emit(true)
++		"cooldown":
++			if player.invisible_cooldown > 0 or not player.spell_cooldowns.is_empty() or not player.sage_cooldowns.is_empty():
++				player.invisible_cooldown = 0.0
++				player.spell_cooldowns.clear()
++				player.sage_cooldowns.clear()
++				player.cooldown_revision += 1
++		"sage": _charge()
++		"steady": player.balance.clear()
++		"immobile": player.restraint_controls = true
++		"release": field.release_escort()
++		"auto": strip_real()
++		"low", "full": _apply_wear()
++		"alert_max": field.alert_to(100)
++		"alert_min": field.alert_to(0)
++		"pause", "disable": field.patrols(id == "disable")
++		"iron": field.stop_iron()
++		"turrets": field.freeze_turrets()
++		"doors": field.unlock_doors()
++		"mark":
++			if player.pleasure.mark_left < 599.0: player.pleasure.apply_mark()
++		"drive":
++			if player.overdrive_left < 59.5: player.start_overdrive()
++
++func _after_spell(_spell: Resource, _result: int, _method: int) -> void:
++	if active.has("sage"): _charge()
++
++func _charge() -> void:
++	if not player.sage_ready:
++		player.sage_ready = true
++		player.cooldown_revision += 1
++
++func set_points(value: Vector3i) -> void:
++	if player.build.points == value: return
++	var had_pack: bool = player.magic_proficiency >= 5
++	player.build.points = value
++	player._sync_stamina_limit()
++	if had_pack != (player.magic_proficiency >= 5): player.inventory.changed.emit()
++
++func strip_real() -> int:
++	var body = player.body
++	var count: int = body._worn.size()
++	if count > int(body.wears_garter()) or body.upper_rope:
++		host._clear_body(body, host.CLEAR_PRESERVE)
++	return count - body._worn.size()
++
++func _apply_wear() -> void:
++	var changed := false
++	var fitted := {}
++	for item in player.body._worn.values():
++		if fitted.has(item): continue
++		fitted[item] = true
++		if not originals.has(item): originals[item] = [item.durability, item.slip_durability]
++		var minimum: float = K9Plus.FLOOR if K9Plus.is_plus(item) else 0.01
++		var target: float = minimum if active.has("low") else item.max_durability
++		if item.durability != target:
++			item.durability = target
++			changed = true
++		if item.trait_of("slip_track"):
++			var slip: float = minimum if active.has("low") else item.slip_max_durability
++			if item.slip_durability != slip:
++				item.slip_durability = slip
++				changed = true
++	for item in originals.keys():
++		if not fitted.has(item): originals.erase(item)
++	if changed: player.body.settle_equipment(false)
++
++func _restore_wear() -> void:
++	if originals.is_empty(): return
++	for item in player.body._worn.values():
++		if originals.has(item):
++			item.durability = minf(item.max_durability, originals[item][0])
++			item.slip_durability = minf(item.slip_max_durability, originals[item][1])
++	originals.clear()
++	player.body.settle_equipment(false)

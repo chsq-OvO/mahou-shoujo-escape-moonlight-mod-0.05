@@ -32,7 +32,7 @@ var term_button := Button.new()
 var save_button := Button.new()
 var load_button := Button.new()
 var open_console: Button
-var moonlight_button: Button
+var console_button: Button
 var abandon := Button.new()
 var confirmation := HBoxContainer.new()
 var cancel_abandon := Button.new()
@@ -53,7 +53,7 @@ var egg_buttons: Dictionary[StringName, Button] = {}
 var prior_focus: Control
 var paused_trial: Control
 var prior_pause := false
-var _moonlight_resume_pause := false
+var _console_resume_pause := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -149,20 +149,20 @@ func _ready() -> void:
 		setting.custom_minimum_size.y = 56
 		Night.action(setting)
 	switch.changed.connect(func(enabled: bool): hud.player.marker.use_pixels(enabled))
-	# Our Moonlight entry sits exactly under the 「初版小人」 selector, matching
+	# Our console entry sits exactly under the 「初版小人」 selector, matching
 	# the reference pause menu layout. It replaces the old floating HUD button.
-	moonlight_button = Button.new()
-	moonlight_button.name = "MoonlightWorkshop"
-	_add_action(home, moonlight_button, "✦ 月光工坊（F8）", _open_moonlight)
-	moonlight_button.custom_minimum_size.y = 48
-	moonlight_button.add_theme_font_size_override("font_size", 20)
-	moonlight_button.tooltip_text = "打开月光工坊：修改器 + 拘束工坊（触屏点这里；键盘 F8）"
-	_style_moonlight_entry(moonlight_button)
+	console_button = Button.new()
+	console_button.name = "ConsoleEntry"
+	_add_action(home, console_button, "✦ 控制台（F8）", _open_console)
+	console_button.custom_minimum_size.y = 48
+	console_button.add_theme_font_size_override("font_size", 20)
+	console_button.tooltip_text = "打开控制台：修改器 + 拘束工坊（触屏点这里；键盘 F8）"
+	_style_console_entry(console_button)
 	home.add_child(switch.overhead)
 	# Also shown in the residence: it is the same Player node and its console
 	# works there, while hud.factory is null outside the escape run.
-	moonlight_button.visible = hud.player != null
-	_bind_moonlight.call_deferred()
+	console_button.visible = hud.player != null
+	_bind_console.call_deferred()
 	column.add_child(confirmation)
 	confirmation.hide()
 	var consequence := Style.label("本局不结算",18,Night.Gold)
@@ -205,7 +205,7 @@ func _add_action(parent: Container, button: Button, caption: String, action: Cal
 	Device.bind_menu_accept(button)
 	parent.add_child(button)
 
-func _style_moonlight_entry(button: Button) -> void:
+func _style_console_entry(button: Button) -> void:
 	var states := [
 		[Color("#221c3a"), Color("#dab66c")],
 		[Color("#33274f"), Color("#ffe2a2")],
@@ -224,14 +224,14 @@ func _style_moonlight_entry(button: Button) -> void:
 	button.add_theme_color_override("font_disabled_color", Style.Quiet)
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
-func _bind_moonlight() -> void:
+func _bind_console() -> void:
 	if hud.player == null:
 		return
 	var cu = hud.player.cosmetic_ui
-	if cu != null and is_instance_valid(cu.ui) and not cu.ui.visibility_changed.is_connected(_on_moonlight_visibility):
-		cu.ui.visibility_changed.connect(_on_moonlight_visibility)
+	if cu != null and is_instance_valid(cu.ui) and not cu.ui.visibility_changed.is_connected(_on_console_visibility):
+		cu.ui.visibility_changed.connect(_on_console_visibility)
 
-func _open_moonlight() -> void:
+func _open_console() -> void:
 	if hud.player == null:
 		return
 	var cu = hud.player.cosmetic_ui
@@ -240,21 +240,21 @@ func _open_moonlight() -> void:
 	if not cu.ui.visible:
 		cu.toggle()
 
-func _on_moonlight_visibility() -> void:
+func _on_console_visibility() -> void:
 	if hud.player == null:
 		return
 	var cu = hud.player.cosmetic_ui
 	if cu == null or cu.ui == null or not is_instance_valid(cu.ui):
 		return
 	if cu.ui.visible:
-		# The Moonlight overlay is full-screen and modal. Hide the pause menu
+		# The console overlay is full-screen and modal. Hide the pause menu
 		# underneath so focus and the entry button tooltip do not linger above it.
 		if visible:
-			_moonlight_resume_pause = true
+			_console_resume_pause = true
 			hide()
 		return
-	if _moonlight_resume_pause:
-		_moonlight_resume_pause = false
+	if _console_resume_pause:
+		_console_resume_pause = false
 		show()
 		_home()
 		Style.reveal(panel)
@@ -762,7 +762,7 @@ func _open(trial: Control) -> bool:
 func _input(event: InputEvent) -> void:
 	if not hud.is_visible_in_tree(): return
 	if hud.console.portrait_view and hud.console.portrait_view.visible: return
-	# While the Moonlight panel is open above (or while this menu is hidden
+	# While the console panel is open above (or while this menu is hidden
 	# beneath it), only its own input handler may act on Esc/F8.
 	if hud.player and hud.player.cosmetic_ui:
 		var moon_ui = hud.player.cosmetic_ui.ui

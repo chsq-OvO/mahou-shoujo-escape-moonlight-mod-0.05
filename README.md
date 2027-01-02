@@ -13,7 +13,7 @@ PC 版从 0.05 起支持按安装目录独立存档。EXE 旁的 `Saves/` 已有
 
 标题页「菜单 → 存档管理」支持旧版养成 ZIP。转换报告会展示等级、货币、物品、技能折算。导出 0.05 读档时，ZIP 的 `manifest.json` 会另外附带可选的 `profile_extras`（当前外观选择 `wardrobe` 与技能栏顺序 `bar`，每项带 size/sha256）；导入后这些设置写入该档案新生成的开局读档，官方 0.05 忽略该键、照常只用 4 个 cfg。选择独立档案或确认覆盖后，再从「读档」进入自宅。标题顶部可打开存档列表。局内进度、结算、天赋和技能顺序跟随所属存档。
 
-局内按 F8 或从暂停菜单打开月光工坊。修改器作用于真实角色。拘束工坊支持真实、纯外观两层，含马具口衔、马具开口器、马具口栓及电击项圈。胸部行是 3 档皮革胸带加一个「胸绳（随上身绳缚）」选项：胸绳的等级与颜色跟随已穿的上身绳缚，换上不同等级的上身绳缚时胸绳同步。电击项圈和 K9 依各自的社区开关显示。穿戴前请确认当前层，尤其是解除、全脱和套用预设时。
+局内按 F8 或从暂停菜单打开控制台。修改器作用于真实角色。持续项点亮后生效，再点一次关闭。拘束耐久再次点击当前档即恢复原值。快感清零和拉满只在关闭控制台时执行最后一次选择，切换页签不会触发。再按同一按钮可取消待执行的快感修改。拘束工坊支持真实、纯外观两层，含马具口衔、马具开口器、马具口栓及电击项圈。工坊顶部可选择「头颈与躯干」「下身与足部」等分类。「解除当前层」只解除当前分类页的拘束，和「全部脱下」一样保留腿环。胸部行是 3 档皮革胸带加一个「胸绳（随上身绳缚）」选项：胸绳的等级与颜色跟随已穿的上身绳缚，换上不同等级的上身绳缚时胸绳同步。电击项圈和 K9 依各自的社区开关显示。穿戴前请确认当前层，尤其是解除、全脱和套用预设时。
 
 手机默认对调布局，PC 默认原版。可从标题页或暂停菜单的「设置 → 画面 → 界面布局」切换。展开新版右栏显示技能，收起后回到底部。「天赋与法术 → 技能栏顺序」与局内均可拖动。魔法熟练度达到 5 时开放八格背包，腿环另有两格。出发携带数量遵循官方规则。
 
@@ -37,8 +37,8 @@ python -X utf8 -B src/rebuild_patches.py
 ## 致谢与来源
 
 - **Nerou2** 与上游贡献者：游戏本体与 0.05fix 源码（GPL-3.0-only）。
-- **月光工坊（[@Annywer](https://github.com/Annywer)）· Moonlight ModForge**：仓库 [Annywer/mahou-shoujo-escape-godot · 分支 `feature/moonlight-modforge`](https://github.com/Annywer/mahou-shoujo-escape-godot/tree/feature/moonlight-modforge)，上游 PR [#3](https://github.com/Nerou2/mahou-shoujo-escape-godot/pull/3)，许可 GPL-3.0-only。本改版沿用其「月光工坊」命名，控制台 F8 双页面板的 **UI 风格与部分素材**借用/参考自月光工坊的 ModForge 面板；**本改版不是基于月光工坊的工程修改而来**（工程基线是官方 0.05fix 源码及历次改版增量）。详见 [`NOTICE.md`](NOTICE.md)。
-- **巧琳（[@qiaolin523](https://github.com/qiaolin523)）· gfactory_online04**：**整个修改器页（第一个页签，`trainer.gd` 及其宿主接口）移植自**她的《联机0.4 三合一工具箱》（顺带移植，后由我们适配 0.03-fix4/0.04）；**拘束工坊页只借用了 UI 布局/交互框架**，其目录、内容、可用性判断与状态机均为我们重做。原模块 manifest 未声明 license，已在此署名，详见 [`NOTICE.md`](NOTICE.md)。
+- **月光工坊（[@Annywer](https://github.com/Annywer)）· Moonlight ModForge**：仓库 [Annywer/mahou-shoujo-escape-godot · 分支 `feature/moonlight-modforge`](https://github.com/Annywer/mahou-shoujo-escape-godot/tree/feature/moonlight-modforge)，上游 PR [#3](https://github.com/Nerou2/mahou-shoujo-escape-godot/pull/3)，许可 GPL-3.0-only。控制台 F8 双页面板的 **UI 风格与部分素材**借用/参考自月光工坊的 ModForge 面板；**本改版不是基于月光工坊的工程修改而来**（工程基线是官方 0.05fix 源码及历次改版增量）。详见 [`NOTICE.md`](NOTICE.md)。
+- **巧琳（[@qiaolin523](https://github.com/qiaolin523)）· gfactory_online04**：感谢巧琳的《联机0.4 三合一工具箱》提供功能参考。修改器页及配套逻辑已根据官方 0.05fix 接口独立重写，未引入该模块代码。原模块无明确再分发许可。**拘束工坊页只借用了 UI 布局/交互框架**，其目录、内容、可用性判断与状态机均为我们重做。详见 [`NOTICE.md`](NOTICE.md)。
 - 社区模组作者：**@xinghuozhong**（K9 收押模组，[K9-MOD](https://github.com/xinghuozhong/K9-MOD)）、**@JunnyHUI**（Windows 便携存档、地图标记、屏幕水痕）。
 - 独立复核与部分修复由 OpenAI Codex（GPT）协助完成；第三方工具与许可（Godot Engine、GDRE Tools 等）归各自作者。
 

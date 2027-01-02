@@ -1,6 +1,6 @@
 extends Node
 
-# 控制台（F8）—— 月光工坊式双页：★ 修改器 / 拘束工坊
+# 控制台（F8）—— 双页：★ 修改器 / 拘束工坊
 # 交互结构参考巧琳的 gfactory_online04（页签、单槽操作、搜索、预设、批量），
 # 但工坊的完整目录、可用性判断、状态机与固定目录仍用我们自己的实现。
 # 工坊作用层：
@@ -26,7 +26,6 @@ const Binding := preload("res://player/restraint.gd")
 const K9Actions := preload("res://mods/k9/actions.gd")
 const Options := preload("res://factory/display_options.gd")
 const Upper := Binding.Upper
-const ConsoleUtil := preload("res://factory/moonlight_console/console_util.gd")
 const TrainerScript := preload("res://factory/moonlight_console/trainer.gd")
 const ROPE_COLORS := ["浅棕", "红色", "蓝色"]
 const UiFont := preload("res://factory/art/fonts/body.otf")
@@ -100,7 +99,6 @@ var overwrite_allowed := false
 var _paused_by_panel := false
 var _state_loaded := false
 var _restoring := false
-var util
 var trainer: Node
 var active := true
 var _ui_pages: Dictionary = {}
@@ -132,7 +130,6 @@ func _ready() -> void:
 	actor = get_parent()
 	cosmetic = actor.cosmetic_body
 	mode = MODE_PURE if PURE_ONLY else MODE_REAL
-	util = ConsoleUtil.new(self, actor)
 	_build()
 	# The saved look is shared by every run and both save slots.
 	var restored := _load_state()
@@ -152,37 +149,13 @@ func _ready() -> void:
 		if status:
 			_update_status("已恢复上次保存的工坊外观（跨对局）")
 
-# ---------------------------------------------------------------- host API
-# The ported trainer talks to a small ModForge-like api facade. Here it is the
-# console host itself; it is native 0.03-fix4 code, not the ModForge loader.
-
 func log(text: String) -> void:
-	print("[月光工坊] ", text)
+	print("[控制台] ", text)
 
 func notify(text: String) -> void:
 	_panel_message = str(text)
 	if status != null and is_instance_valid(status):
 		_update_status(_panel_message)
-
-func online():
-	return null
-
-func _nodes_with_script(suffix: String) -> Array:
-	var out := []
-	if get_tree() == null:
-		return out
-	for node in get_tree().root.find_children("*", "", true, false):
-		var sc = node.get_script()
-		if sc != null and str(sc.resource_path).ends_with(suffix):
-			out.append(node)
-	return out
-
-func find_all(suffix: String) -> Array:
-	return _nodes_with_script(suffix)
-
-func find_one(suffix: String):
-	var all := _nodes_with_script(suffix)
-	return all[0] if not all.is_empty() else null
 
 const DATA_DIR := "user://moonlight_console"
 
@@ -194,7 +167,7 @@ func save_json(key: String, data) -> void:
 	var path := _data_path(key)
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
-		push_warning("月光工坊控制台：无法写入 %s" % path)
+		push_warning("控制台：无法写入 %s" % path)
 		return
 	f.store_string(JSON.stringify(data, "\t"))
 	f.close()
@@ -426,10 +399,7 @@ func _apply_mode_effects() -> void:
 	b.set("block_new_bindings", false)
 	# Pure-appearance K9 also forbids the real body's full-body suit (K9 rule).
 	b.set("k9_block_source", cosmetic if (mode == MODE_PURE and Options.k9_enabled) else null)
-	if util != null:
-		util.set_pure_mode(mode == MODE_PURE)
-	else:
-		b.set("cosmetic_block_source", cosmetic if mode == MODE_PURE else null)
+	b.set("cosmetic_block_source", cosmetic if mode == MODE_PURE else null)
 
 func _sync_real_block() -> void:
 	# Name kept for internal callers from the previous console; semantics are now
@@ -532,7 +502,7 @@ func _build() -> void:
 	layer.layer = 80
 	add_child(layer)
 	ui = Control.new()
-	ui.name = "MoonlightPanel"
+	ui.name = "ConsolePanel"
 	ui.visible = false
 	ui.mouse_filter = Control.MOUSE_FILTER_STOP
 	var theme := Theme.new()
@@ -565,7 +535,7 @@ func _build() -> void:
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 26)
-	margin.add_theme_constant_override("margin_right", 26)
+	margin.add_theme_constant_override("margin_right", 14)
 	margin.add_theme_constant_override("margin_top", 18)
 	margin.add_theme_constant_override("margin_bottom", 18)
 	panel.add_child(margin)
@@ -578,14 +548,15 @@ func _build() -> void:
 	head.add_theme_constant_override("separation", 10)
 	page.add_child(head)
 	var title := Label.new()
-	title.text = "✦ 月光工坊"
+	title.text = "✦ 控制台"
 	title.add_theme_font_override("font", UiFont)
 	title.add_theme_font_size_override("font_size", 30)
 	title.add_theme_color_override("font_color", COL_GOLD)
 	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(title)
 	var version := Label.new()
-	version.text = "0.03-fix4"
+	# 与官方源码版本一致（project.godot 的 config/version）；每次官版更新这里都跟着换。
+	version.text = "0.05fix"
 	style_pill(version, Color("#183b43"), Color("#2d6971"), Color("#7ee7d5"), 14, 10, 10, 4)
 	head.add_child(version)
 	var connected := Label.new()
@@ -596,15 +567,15 @@ func _build() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(spacer)
 	var hint := Label.new()
-	hint.text = ("暂停菜单 → 月光工坊 · Esc 收起" if OS.has_feature("android") else "F8 开关 · Esc 收起")
+	hint.text = ("暂停菜单 → 控制台 · Esc 收起" if OS.has_feature("android") else "F8 开关 · Esc 收起")
 	style_pill(hint, Color("#171d38"), Color("#3c4775"), Color("#d4dcff"), 14, 12, 12, 5)
 	head.add_child(hint)
 	var close := _make_button("×", toggle)
-	close.name = "MoonlightClose"
+	close.name = "ConsoleClose"
 	close.custom_minimum_size = Vector2(42, 36)
 	close.add_theme_font_size_override("font_size", 23)
 	style_button(close, "close")
-	close.tooltip_text = "关闭月光工坊（Esc）"
+	close.tooltip_text = "关闭控制台（Esc）"
 	head.add_child(close)
 
 	var rule := ColorRect.new()
@@ -676,11 +647,11 @@ func _build() -> void:
 	_ui_pages = {"trainer": _trainer_page, "workshop": _workshop_page}
 
 	trainer = TrainerScript.new()
-	trainer.name = "MoonlightTrainer"
+	trainer.name = "ConsoleTrainer"
 	trainer.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(trainer)
-	trainer.setup(self, util)
-	trainer.attach(_trainer_page)
+	trainer.mount(self, _trainer_page)
+	ui.visibility_changed.connect(trainer.panel_visibility_changed)
 
 	_build_workshop_page(_workshop_page)
 	_select_tab("workshop" if PURE_ONLY else "trainer")
@@ -742,23 +713,17 @@ func _select_tab(tab_name: String) -> void:
 func _build_workshop_page(page: VBoxContainer) -> void:
 	page.add_theme_constant_override("separation", 8)
 
-	# ---------------- top action row: quick built-in set / search / clear actions
+	# ---------------- top action row: refresh / search / clear actions
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 8)
 	page.add_child(bar)
 	var quick := Label.new()
-	quick.text = "快捷套装"
+	quick.text = "刷新拘束读取状态"
 	quick.add_theme_font_override("font", UiFont)
 	quick.add_theme_font_size_override("font_size", 15)
 	quick.add_theme_color_override("font_color", COL_GOLD_SOFT)
 	quick.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.add_child(quick)
-	var all_btn := _make_button("预设全套", _apply_all)
-	all_btn.tooltip_text = "全部穿上（预设全套）：先清当前层，再穿入我们内置的整套拘束"
-	all_btn.custom_minimum_size = Vector2(112, 38)
-	all_btn.add_theme_font_size_override("font_size", 15)
-	style_button(all_btn, "pill")
-	bar.add_child(all_btn)
 	var refresh_btn := _make_button("刷新", _refresh_from_actor)
 	refresh_btn.tooltip_text = "重新读取当前作用层的真实穿着状态"
 	refresh_btn.custom_minimum_size = Vector2(70, 38)
@@ -794,13 +759,13 @@ func _build_workshop_page(page: VBoxContainer) -> void:
 	bar.add_child(_search_label)
 
 	var clear_keep := _make_button("解除当前层", _on_clear_all)
-	clear_keep.tooltip_text = "只解除当前作用层，并保留腿环；不会清另一层"
+	clear_keep.tooltip_text = "只解除当前层所选分类页的拘束，保留腿环，不影响另一层。选「全部」清当前层全部。K9 任一部件所在页都会卸下整套。"
 	clear_keep.custom_minimum_size = Vector2(106, 38)
 	clear_keep.add_theme_font_size_override("font_size", 15)
 	style_button(clear_keep, "gold")
 	bar.add_child(clear_keep)
 	var clear_all := _make_button("全部脱下", _on_clear_target)
-	clear_all.tooltip_text = "全部脱下（当前层）：把当前作用层脱净，包括腿环；不会清另一层"
+	clear_all.tooltip_text = "把当前作用层全部脱下（保留腿环），不会清另一层。腿环只能在「大腿根」一行单独脱下。"
 	clear_all.custom_minimum_size = Vector2(90, 38)
 	clear_all.add_theme_font_size_override("font_size", 15)
 	style_button(clear_all, "pink_outline")
@@ -842,17 +807,21 @@ func _build_workshop_page(page: VBoxContainer) -> void:
 	scroll.scroll_deadzone = 8
 	page.add_child(scroll)
 	var vsb: VScrollBar = scroll.get_v_scroll_bar()
-	vsb.custom_minimum_size.x = 10
-	vsb.add_theme_stylebox_override("scroll", make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 5, 2, 0))
-	vsb.add_theme_stylebox_override("scroll_focus", make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 5, 2, 0))
-	vsb.add_theme_stylebox_override("grabber", make_box(Color("#54437f"), Color("#54437f"), 4, 2, 0))
-	vsb.add_theme_stylebox_override("grabber_highlight", make_box(Color("#8268c0"), Color("#8268c0"), 4, 2, 0))
-	vsb.add_theme_stylebox_override("grabber_pressed", make_box(Color("#a78ae9"), Color("#a78ae9"), 4, 2, 0))
+	vsb.custom_minimum_size.x = 20
+	vsb.add_theme_stylebox_override("scroll", make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 10, 4, 0))
+	vsb.add_theme_stylebox_override("scroll_focus", make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 10, 4, 0))
+	vsb.add_theme_stylebox_override("grabber", make_box(Color("#54437f"), Color("#54437f"), 8, 4, 0))
+	vsb.add_theme_stylebox_override("grabber_highlight", make_box(Color("#8268c0"), Color("#8268c0"), 8, 4, 0))
+	vsb.add_theme_stylebox_override("grabber_pressed", make_box(Color("#a78ae9"), Color("#a78ae9"), 8, 4, 0))
 
+	var list_margin := MarginContainer.new()
+	list_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list_margin.add_theme_constant_override("margin_right", 18)
+	scroll.add_child(list_margin)
 	var list := VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list.add_theme_constant_override("separation", 8)
-	scroll.add_child(list)
+	list_margin.add_child(list)
 	_grid = GridContainer.new()
 	_grid.columns = 2
 	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -902,19 +871,19 @@ func _build_workshop_page(page: VBoxContainer) -> void:
 		pl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		pbox.add_child(pl)
 		var save_b := _make_button("存", _save_preset.bind(num))
-		save_b.custom_minimum_size = Vector2(34, 30)
+		save_b.custom_minimum_size = Vector2(51, 30)
 		save_b.add_theme_font_size_override("font_size", 13)
 		style_button(save_b, "micro")
 		save_b.tooltip_text = "保存预设%d（当前作用层的完整穿着和下拉选择）" % n
 		pbox.add_child(save_b)
 		var use_b := _make_button("用", _load_preset.bind(num))
-		use_b.custom_minimum_size = Vector2(34, 30)
+		use_b.custom_minimum_size = Vector2(51, 30)
 		use_b.add_theme_font_size_override("font_size", 13)
 		style_button(use_b, "micro")
 		use_b.tooltip_text = "读取预设%d到当前作用层" % n
 		pbox.add_child(use_b)
 		var del_b := _make_button("删", _delete_preset.bind(num))
-		del_b.custom_minimum_size = Vector2(34, 30)
+		del_b.custom_minimum_size = Vector2(51, 30)
 		del_b.add_theme_font_size_override("font_size", 13)
 		style_button(del_b, "pink_outline")
 		del_b.tooltip_text = "删除预设%d" % n
@@ -923,10 +892,11 @@ func _build_workshop_page(page: VBoxContainer) -> void:
 			var sg := Control.new()
 			sg.custom_minimum_size.x = 7
 			pbox.add_child(sg)
-	var pspacer := Control.new()
-	pspacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pbox.add_child(pspacer)
 	_preset_hint = Label.new()
+	_preset_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_preset_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_preset_hint.clip_text = true
+	_preset_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_preset_hint.text = "◀ ▶ 选款 · 点名字展开 · 已穿可直接换"
 	_preset_hint.add_theme_font_override("font", UiFont)
 	_preset_hint.add_theme_font_size_override("font_size", 13)
@@ -2099,7 +2069,7 @@ func _save_state() -> void:
 	config.set_value("cosmetic", "eggs", state["eggs"])
 	var err := config.save(STATE_PATH)
 	if err != OK:
-		push_warning("Cosmetic restraints: failed to save %s (%s)" % [STATE_PATH, error_string(err)])
+		push_warning("控制台：保存失败 %s (%s)" % [STATE_PATH, error_string(err)])
 
 func _restore_order() -> Array[String]:
 	# A suit goes on before anything it covers; upper rope goes on before the separate chest
@@ -2239,8 +2209,8 @@ func _on_clear_target() -> void:
 	var target = _target_body()
 	if target == null:
 		return
-	_clear_body(target)
-	_after_change("已清理当前%s层" % ["真实" if mode == MODE_REAL else "外观"])
+	_clear_body(target, CLEAR_PRESERVE)
+	_after_change("已清空当前%s层拘束%s" % ["真实" if mode == MODE_REAL else "外观", "（保留腿环）" if target.wears_garter() else ""])
 
 func _refresh_row_selection() -> void:
 	var target = _target_body()
@@ -2278,51 +2248,40 @@ func _clear_body(target, preserve: Array = []) -> void:
 			target._worn.erase(slot)
 	target.settle_equipment()
 
-func _clear_all() -> void:
-	# Internal helper for the appearance-only set builder.
-	_clear_body(cosmetic)
-
 func _on_clear_all() -> void:
-	# Release ONLY the current workshop layer. Pure appearance must never wipe
-	# real gameplay restraints as a side effect. The thigh garter is whitelisted
-	# so its two storage slots stay available (same as the previous console).
 	var target = _target_body()
 	if target == null:
 		return
-	_clear_body(target, CLEAR_PRESERVE)
-	var kept_garter: bool = target.wears_garter()
-	_after_change("已解除当前%s层拘束%s" % ["真实" if mode == MODE_REAL else "外观", "（保留腿环）" if kept_garter else ""])
-
-func _apply_all() -> void:
-	var target = _target_body()
-	if target == null:
-		return
-	var real: bool = target == actor.body
-	var previous_free_kinds: bool = target.free_kinds
-	if real:
-		target.free_kinds = true
-	_clear_body(target)
-	target.equip_binding(&"mouth", Binding.Kind.HARNESS_GAG, true)
-	target.equip_binding(&"eyes", Binding.Kind.BLINDFOLD)
-	target.equip_binding(&"neck", Binding.Kind.COLLAR, false, false, true)
-	target.equip_binding(&"armbinder", Binding.Kind.REINFORCED_ARMBINDER)
-	target.equip_binding(&"nipples", Binding.Kind.VIBRATION_RING)
-	target.equip_binding(&"nipples", Binding.Kind.BELT, false, false, true)
-	target.equip_binding(&"thigh_root", Binding.Kind.GARTER)
-	target.equip_binding(&"mid_thigh", Binding.Kind.BELT, false, false, true)
-	target.equip_binding(&"above_knee", Binding.Kind.ROPE)
-	target.equip_binding(&"below_knee", Binding.Kind.BELT)
-	target.equip_binding(&"mid_calf", Binding.Kind.ROPE)
-	target.equip_binding(&"ankle", Binding.Kind.LEATHER_ANKLE_CUFFS)
-	target.equip_binding(&"sole", Binding.Kind.FINE_ROPE)
-	target.equip_binding(&"toes", Binding.Kind.TOE_CUFFS)
-	target.equip_binding(&"vagina_outer", Binding.Kind.CROTCH_BELT, false, false, true)
-	target.equip_egg(&"vagina_inner")
-	target.equip_egg(&"anus_inner")
-	target.settle_equipment()
-	if real:
-		target.free_kinds = previous_free_kinds
-	_after_change("已穿上全套真实拘束（直接生效）" if real else "已穿上全套外观拘束（纯外观）")
+	var category := _cat if W_CAT_KEYS.has(_cat) else "all"
+	var label := "全部"
+	for entry in W_CATEGORIES:
+		if entry["id"] == category:
+			label = entry["label"]
+			break
+	if category == "all":
+		_clear_body(target, CLEAR_PRESERVE)
+	else:
+		# Clear the category independently of search and card visibility.
+		var keys: Array = W_CAT_KEYS[category]
+		# Remove the linked set before ordinary rows touch shared paw slots.
+		for k9_key in K9_ROW_KEYS:
+			if k9_key in keys:
+				_erase_k9_set(target)
+				break
+		# Arm slots belonging to the torso rope are not standalone arm gear.
+		var upper_slots := []
+		if category == "arms" and target.upper_rope != null:
+			for slot in Upper.slots_for(target.upper_rope.back, target.is_worn(&"armbinder")):
+				upper_slots.append(slot)
+		for key in keys:
+			if _is_k9_row(key) or (key == "thigh_root" and target.wears_garter()):
+				continue
+			var spec: Dictionary = rows[key]["spec"]
+			if spec.get("slot", &"") in upper_slots:
+				continue
+			_erase_row(spec, target)
+		target.settle_equipment()
+	_after_change("已解除当前%s层「%s」页拘束%s" % ["真实" if mode == MODE_REAL else "外观", label, "（保留腿环）" if target.wears_garter() else ""])
 
 func _refresh_workshop_summary() -> void:
 	if _summary_label == null or not is_instance_valid(_summary_label):
